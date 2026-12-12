@@ -96,7 +96,7 @@ export function NewPaper({
           {user ? (
             <label className="cloud-choice">
               <input type="checkbox" checked={cloud} onChange={(e) => setCloud(e.target.checked)} />
-              保存到 {user.username} 的云端项目，自动同步
+              保存到 {user.displayName ?? user.username} 的云端项目，自动同步
             </label>
           ) : (
             <p className="hint">在本机创建，离开前请下载工作稿。</p>

@@ -1,0 +1,102 @@
+:root[data-site-theme='cream'] {
+  --green: #8a4c29;
+  --ink: #382b21;
+  --text: #544334;
+  --muted: #7a6857;
+  --line: #e9dfd2;
+  --faint: #faf5ee;
+  --sage: #f7e7d6;
+  --canvas: #f4eee5;
+  --accent-deep: #603821;
+  --feature: linear-gradient(110deg, #503224, #72452d 67%, #885835);
+  --feature-text: #f8e7d4;
+}
+:root[data-site-theme='ocean'] {
+  --green: #1a6087;
+  --ink: #182f43;
+  --text: #354c5f;
+  --muted: #566e81;
+  --line: #dbe4eb;
+  --faint: #f4f8fb;
+  --sage: #e1f0fa;
+  --canvas: #edf3f8;
+  --accent-deep: #134261;
+  --feature: linear-gradient(110deg, #143550, #1c5076 67%, #23678b);
+  --feature-text: #d0e7f6;
+}
+:root[data-site-theme] .main-btn:hover:enabled {
+  background: var(--accent-deep);
+}
+:root[data-site-theme] {
+  --home-bg: var(--faint);
+  --home-accent: var(--sage);
+}
+:root[data-site-theme] :is(.brand, .home-logo) {
+  color: var(--accent-deep);
+}
+:root[data-site-theme] .switch {
+  background: var(--faint);
+}
+:root[data-site-theme] ::selection {
+  background: var(--sage);
+  color: var(--ink);
+}
+:is(.brand, .home-logo, .splash) img {
+  aspect-ratio: 1;
+  object-fit: contain;
+  flex: none;
+}
+:is(.brand, .home-logo, .splash) span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(16em, 75vw);
+}
+.brand span[title] {
+  max-width: min(19vw, 14em);
+}
+.site-links,
+.site-links a,
+.site-login {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.site-links a,
+.site-login {
+  border-radius: 7px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-decoration: none;
+  white-space: nowrap;
+  gap: 6px;
+}
+.site-links a {
+  padding: 8px 10px;
+  color: var(--text);
+}
+.site-links a:hover {
+  color: var(--green);
+  background: var(--faint);
+}
+.site-login:hover {
+  background: var(--accent-deep, #124c40);
+}
+.site-links a:focus-visible,
+.site-login:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+@media (max-width: 1390px) {
+  .top-actions .site-links span {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .top-actions .site-links {
+    display: none;
+  }
+  .brand span[title] {
+    max-width: 6em;
+  }
+}

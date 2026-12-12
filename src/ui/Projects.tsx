@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, CloudUpload, History, Save } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, CloudUpload, History, Save } from 'lucide-react';
 import { Home, type Focus } from './Home';
+import { useSite } from './Site';
 import { Dialog, download } from './shared';
 import { labels, type SyncQueue } from './useCloud';
 import {
   CloudError,
+  account as getAccount,
   projectSummary,
   signIn,
   signOut,
@@ -64,11 +66,13 @@ export function Projects({
   reset,
   close,
 }: Props) {
+  const { hosted } = useSite();
   const user = account.user;
   const [register, setRegister] = useState(false);
   const [login, setLogin] = useState(
-    queue?.state.status === 401 || (!!account.enabled && !user && !!currentSession),
+    (!hosted && queue?.state.status === 401) || (!!account.enabled && !user && !!currentSession),
   );
+  const [awaitingLogin, setAwaitingLogin] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [versions, setVersions] = useState<Version[]>();
   const [preview, setPreview] = useState<
@@ -97,7 +101,7 @@ export function Projects({
           : '登录项目空间'
         : '我的项目';
   function handleError(e: unknown) {
-    if (e instanceof CloudError && e.status === 401 && user) {
+    if (!hosted && e instanceof CloudError && e.status === 401 && user) {
       setLogin(true);
       setVersions(undefined);
       setForm(undefined);
@@ -124,6 +128,21 @@ export function Projects({
     setProjects(result.projects);
     setAccount({ ...account, user: result.user });
   }
+  // Sign in separately so the local manuscript stays open. A returning tab
+  // is only a hint; the server must confirm the session before we use it.
+  async function finishLogin() {
+    const next = await getAccount();
+    if (!next.user) throw Error('还未检测到登录。请完成平台登录后再试。');
+    setAccount(next);
+    setLogin(false);
+    setAwaitingLogin(false);
+  }
+  useEffect(() => {
+    if (!hosted || !login || user || !awaitingLogin || busy) return;
+    const resumeLogin = () => void run(finishLogin);
+    window.addEventListener('focus', resumeLogin);
+    return () => window.removeEventListener('focus', resumeLogin);
+  }, [hosted, login, user, awaitingLogin, busy]);
   useEffect(() => {
     if (!owner || login) return;
     let stale = false;
@@ -205,11 +224,11 @@ export function Projects({
       }}
       logout={() =>
         void run(async () => {
-          if (queue && !(await prepare())) return;
+          if ((queue || (hosted && currentSession)) && !(await prepare())) return;
           await signOut(owner);
           setProjects([]);
           setAccount({ ...account, user: null });
-          if (queue) reset();
+          if (queue || hosted) reset();
           else if (currentSession) close();
         })
       }
@@ -285,8 +304,9 @@ export function Projects({
           }
           if (login && !queue) {
             setLogin(false);
+            setAwaitingLogin(false);
             setError('');
-            if (!currentSession) return;
+            if (!currentSession || hosted) return;
           }
           close();
         }}
@@ -298,7 +318,26 @@ export function Projects({
             </div>
           )}
           <fieldset disabled={busy}>
-            {login || !user ? (
+            {(login || !user) && hosted ? (
+              <>
+                <p className="hint">
+                  在新标签页登录平台账号，再回到这里将文稿保存到云端。当前文稿会保留在本机。
+                </p>
+                <div className="project-buttons">
+                  {awaitingLogin && <button onClick={() => void run(finishLogin)}>我已登录</button>}
+                  <a
+                    className="site-login main-btn"
+                    href="/api/auth/start"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setAwaitingLogin(true)}
+                  >
+                    使用平台账号登录
+                    <ArrowUpRight />
+                  </a>
+                </div>
+              </>
+            ) : login || !user ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();

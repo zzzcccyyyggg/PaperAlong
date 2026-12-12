@@ -18,6 +18,8 @@ export default defineConfig(({ mode }) => ({
       },
       configureServer(server) {
         const env = loadEnv(mode, process.cwd(), 'PAPERALONG_');
+        if (env.PAPERALONG_MODE?.trim() === 'hosted')
+          throw Error('外部登录请使用 npm run build 和 npm start。');
         const api = makeProjectApi(makeApi(modelConfig(env)), env);
         server.httpServer?.once('close', () => api.close());
         server.middlewares.use((req, res, next) => {

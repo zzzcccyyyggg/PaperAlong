@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.7.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.8.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -25,6 +25,12 @@ Open [the local workspace](http://127.0.0.1:4173). The server listens on loopbac
 3. Select **导出副本** to download a copy. For DOCX you can choose a copy with native Word revisions. Private notes are available as a separate text download.
 
 For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
+
+## Connect an existing platform
+
+The optional [hosted mode](docs/platform.md) lets a platform supply sign-in, model access and usage accounting per user. The workspace keeps manuscripts, drafts and project history in its own data volume. Changing accounts locks the previous tab until its original owner signs in again. Configure branding, links, theme and storage limits at runtime. See [container deployment and release verification](docs/releases.md). Both guides are in Chinese.
+
+Editing, saving, exporting and local reference matching do not invoke a model. Discussion, revision and explicit AI-assisted searches can each incur usage. Standalone installations and the offline edition work independently of this integration.
 
 ## Write directly in the manuscript
 
@@ -132,6 +138,7 @@ npm run build
 npx playwright-core install chromium
 npm run test:browser
 npm run test:cloud
+npm run test:hosted
 npm run portable
 npm run test:portable
 ~~~

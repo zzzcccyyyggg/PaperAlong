@@ -1,0 +1,53 @@
+/* Also cover dialogs rendered by a portal and disable document selection. */
+body[data-session-locked] > :not(.session-guard),
+body[data-session-locked] > :not(.session-guard) * {
+  visibility: hidden !important;
+  user-select: none;
+}
+body[data-session-locked] > dialog:not(.session-guard)::backdrop,
+.session-guard::backdrop {
+  background: var(--canvas);
+}
+.session-guard h2 {
+  font-size: 20px;
+  margin: 8px 0;
+}
+.session-guard .edit-body {
+  padding: 30px;
+  color: var(--text);
+}
+.session-guard .edit-body > svg {
+  width: 30px;
+  height: 30px;
+  color: var(--green);
+}
+.session-guard .edit-body > div {
+  display: flex;
+  margin: 24px 0 16px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.switch-account {
+  color: var(--green);
+  font-size: 13px;
+}
+.service-update {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  background: var(--ink);
+  color: white;
+  padding: 5px 6px 5px 16px;
+  border-radius: 10px;
+  width: max-content;
+  max-width: 94vw;
+  box-shadow: 0 4px 24px #142a2630;
+}
+.service-update button:hover:enabled {
+  color: white;
+  background: #ffffff24;
+}

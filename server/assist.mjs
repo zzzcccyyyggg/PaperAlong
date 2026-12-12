@@ -1,6 +1,8 @@
+import { Problem } from './platform.mjs';
 import { Buffer } from 'node:buffer';
 
 export function modelConfig(env = process.env) {
+  if (env.PAPERALONG_MODE?.trim() === 'hosted') return null;
   const model = env.PAPERALONG_MODEL?.trim();
   const endpoint = env.PAPERALONG_CHAT_URL?.trim();
   if (!model || !endpoint) return null;
@@ -111,7 +113,7 @@ function reply(res, status, obj) {
 // The browser supplies only document text. The model, destination and credentials
 // are controlled by the host, independently of the papers being opened.
 export function makeApi(config, send = fetch) {
-  return async (req, res) => {
+  return async (req, res, complete) => {
     if (req.method === 'GET' && req.url === '/api/status')
       return reply(res, 200, { model: config?.model ?? null });
     const research = req.url === '/api/research';
@@ -123,7 +125,8 @@ export function makeApi(config, send = fetch) {
       req.headers['sec-fetch-site'] === 'cross-site'
     )
       return reply(res, 403, { error: '请从工作台中发送请求。' });
-    if (!config) return reply(res, 503, { error: '尚未配置模型。你可以直接编辑原文或粘贴修改建议。' });
+    if (!config && !complete)
+      return reply(res, 503, { error: '尚未配置模型。你可以直接编辑原文或粘贴修改建议。' });
     let messages;
     try {
       const chunks = [];
@@ -142,27 +145,32 @@ export function makeApi(config, send = fetch) {
     const timer = setTimeout(() => controller.abort(), 90000);
     res.on('close', () => controller.abort());
     try {
-      const upstream = await send(config.endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
-        },
-        body: JSON.stringify({ model: config.model, stream: false, messages }),
-      });
-      if (!upstream.ok) {
-        await upstream.body?.cancel();
-        const error =
-          upstream.status === 429
-            ? '模型服务繁忙或额度不足，请稍后再试。'
-            : [401, 403].includes(upstream.status)
-              ? '模型服务拒绝访问，请检查服务端配置。'
-              : '模型暂时不可用，已保留原文。';
-        return reply(res, 502, { error });
+      let answer;
+      if (complete) {
+        answer = await complete(req, research ? 'research' : 'assist', messages, controller.signal);
+      } else {
+        const upstream = await send(config.endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
+          },
+          body: JSON.stringify({ model: config.model, stream: false, messages }),
+        });
+        if (!upstream.ok) {
+          await upstream.body?.cancel();
+          const error =
+            upstream.status === 429
+              ? '模型服务繁忙或额度不足，请稍后再试。'
+              : [401, 403].includes(upstream.status)
+                ? '模型服务拒绝访问，请检查服务端配置。'
+                : '模型暂时不可用，已保留原文。';
+          return reply(res, 502, { error });
+        }
+        answer = (await upstream.json()).choices?.[0]?.message?.content;
       }
-      const answer = (await upstream.json()).choices?.[0]?.message?.content;
       if (typeof answer !== 'string' || !answer.trim() || answer.length > 12000)
         throw Error('invalid response');
       if (research) {
@@ -172,7 +180,8 @@ export function makeApi(config, send = fetch) {
         return reply(res, 200, { query });
       }
       reply(res, 200, { answer: answer.trim() });
-    } catch {
+    } catch (e) {
+      if (e instanceof Problem) throw e;
       if (!res.destroyed)
         reply(res, 502, {
           error: controller.signal.aborted ? '生成超时，未修改原文。' : '未获得有效回答，请重试。',

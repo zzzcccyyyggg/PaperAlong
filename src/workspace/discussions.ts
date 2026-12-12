@@ -1,3 +1,4 @@
+import { checkSession } from './identity.ts';
 import { referenceText, type Citation } from './citations.ts';
 import { retrieve } from './retrieval.ts';
 import { MAX_CLIPS, validateLibrary, type Clip, type Reference } from './references.ts';
@@ -70,6 +71,9 @@ export class Discussion {
     return {
       'Content-Type': 'application/json',
       'X-PaperAlong': '1',
+      ...(typeof globalThis.crypto?.randomUUID === 'function'
+        ? { 'X-PaperAlong-Request-ID': crypto.randomUUID() }
+        : {}),
       ...(this.owner.accountName
         ? { 'X-PaperAlong-User': encodeURIComponent(this.owner.accountName) }
         : {}),
@@ -115,6 +119,7 @@ export class Discussion {
         history: [],
       }),
     });
+    checkSession(response, accountName);
     const data = await response.json();
     check();
     if (!response.ok || typeof data.query !== 'string' || !data.query.trim() || data.query.length > 300)
@@ -139,6 +144,7 @@ export class Discussion {
       this.update({ problem: '选文过长，请选择 6000 字以内的片段。' });
       return;
     }
+    const accountName = this.owner.accountName;
     const recent = this.owner
       .timeline(this.room)
       .slice(-4)
@@ -171,6 +177,7 @@ export class Discussion {
           references: references.length ? references : undefined,
         }),
       });
+      checkSession(res, accountName);
       const data = await res.json();
       if (abort.signal.aborted) return;
       if (!res.ok || typeof data.answer !== 'string' || !data.answer.trim())

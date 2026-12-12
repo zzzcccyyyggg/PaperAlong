@@ -1,0 +1,16 @@
+# Only send the inputs needed by Vite and the production server.
+**
+!LICENSE
+!NOTICE
+!index.html
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!public/canopy.docx
+!public/mark.svg
+!scripts/notices.mjs
+!server/**/*.mjs
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css

@@ -88,6 +88,8 @@ import { Resume } from './ui/Resume';
 import { resumeItems, type ResumeItem } from './workspace/resume';
 import { PaperSearch } from './ui/PaperSearch';
 import './ui/workbench.css';
+import { SiteProvider, SiteMark, SiteLinks } from './ui/Site';
+import { SessionGuard } from './ui/SessionGuard';
 
 type Panel = 'assistant' | 'notes' | 'records';
 type Modal =
@@ -189,10 +191,10 @@ function App() {
     showError('');
     try {
       if (boot && location.protocol !== 'file:') {
-        const a = await account().catch(() => undefined);
+        const a = await account();
         if (key !== serial.current) return;
-        if (a?.enabled) {
-          setProfile(a);
+        setProfile(a);
+        if (a.enabled) {
           let id: string | null = null;
           try {
             const navigation = performance.getEntriesByType('navigation')[0] as
@@ -248,90 +250,105 @@ function App() {
     return () => window.removeEventListener('dragover', drag);
   }, []);
   return (
-    <main
-      onDrop={(e) => {
-        e.preventDefault();
-        const f = e.dataTransfer.files[0];
-        if (f && !document.querySelector('dialog[open]')) void load(f);
-      }}
-    >
-      <MobileViewport />
-      <input
-        type="file"
-        ref={fileInput}
-        id="open-file"
-        hidden
-        accept=".tex,.docx,.paperalong"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) void load(f);
+    <SiteProvider site={profile.site}>
+      <SessionGuard profile={profile} update={setProfile} />
+      <main
+        onDrop={(e) => {
+          e.preventDefault();
+          const f = e.dataTransfer.files[0];
+          if (f && !document.querySelector('dialog[open]')) void load(f);
         }}
-      />
-      {doc ? (
-        <Workspace
-          key={doc.key}
-          session={doc.session}
-          restored={doc.restored}
-          demo={doc.demo}
-          model={profile.enabled && !profile.user ? '' : model}
-          profile={profile}
-          setProfile={setProfile}
-          initial={doc.binding}
-          fresh={!!doc.fresh}
-          initialFocus={doc.focus}
-          show={show}
-          beforeSwitch={beforeSwitch}
-          reset={leaveProject}
-          open={() => fileInput.current?.click()}
-          sample={() => void load()}
-          pending={pending}
+      >
+        <MobileViewport />
+        <input
+          type="file"
+          ref={fileInput}
+          id="open-file"
+          hidden
+          accept=".tex,.docx,.paperalong"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void load(f);
+          }}
         />
-      ) : profile.enabled && !loading ? (
-        <>
-          <Projects
-            account={profile}
-            setAccount={setProfile}
-            prepare={async () => true}
-            open={show}
-            local={() => fileInput.current?.click()}
-            sample={() => void load()}
-            create={() => setNewFromHome(true)}
+        {doc ? (
+          <Workspace
+            key={doc.key}
+            session={doc.session}
+            restored={doc.restored}
+            demo={doc.demo}
+            model={
+              profile.enabled && !profile.user
+                ? ''
+                : profile.site?.hosted
+                  ? (profile.model ?? '')
+                  : model
+            }
+            profile={profile}
+            setProfile={setProfile}
+            initial={doc.binding}
+            fresh={!!doc.fresh}
+            initialFocus={doc.focus}
+            show={show}
+            beforeSwitch={beforeSwitch}
             reset={leaveProject}
-            close={() => {}}
+            open={() => fileInput.current?.click()}
+            sample={() => void load()}
+            pending={pending}
           />
-          {newFromHome && (
-            <NewPaper
-              user={profile.user}
+        ) : profile.enabled && !loading ? (
+          <>
+            <Projects
+              account={profile}
+              setAccount={setProfile}
               prepare={async () => true}
               open={show}
-              close={() => setNewFromHome(false)}
+              local={() => fileInput.current?.click()}
+              sample={() => void load()}
+              create={() => setNewFromHome(true)}
+              reset={leaveProject}
+              close={() => {}}
             />
-          )}
-        </>
-      ) : (
-        <div className="splash">
-          <img src="/mark.svg" width={52} alt="" />
-          PaperAlong
-          {!loading && (
-            <button className="main-btn" onClick={() => fileInput.current?.click()}>
-              打开论文
-            </button>
-          )}
-        </div>
-      )}
-      {loading && (
-        <div className="busy" role="status">
-          <span className="spinner" />
-          {loading}
-        </div>
-      )}
-      {error && (
-        <Dialog title="无法打开文稿" close={() => showError('')}>
-          <div className="edit-body">{error}</div>
-        </Dialog>
-      )}
-    </main>
+            {newFromHome && (
+              <NewPaper
+                user={profile.user}
+                prepare={async () => true}
+                open={show}
+                close={() => setNewFromHome(false)}
+              />
+            )}
+          </>
+        ) : (
+          <div className="splash">
+            <SiteMark width={52} />
+            {!loading && (
+              <button className="main-btn" onClick={() => fileInput.current?.click()}>
+                打开论文
+              </button>
+            )}
+          </div>
+        )}
+        {loading && (
+          <div className="busy" role="status">
+            <span className="spinner" />
+            {loading}
+          </div>
+        )}
+        {error && (
+          <Dialog title="无法打开文稿" close={() => showError('')}>
+            <div className="edit-body">
+              <p>{error}</p>
+              {!doc && (
+                <button className="main-btn" onClick={() => void load(undefined, true)}>
+                  重新加载工作台
+                </button>
+              )}
+            </div>
+          </Dialog>
+        )}
+      </main>
+    </SiteProvider>
   );
 }
 
@@ -998,8 +1015,7 @@ function Workspace({
           title="项目首页"
           aria-label="返回项目首页"
         >
-          <img src="/mark.svg" width={34} alt="" />
-          <span>PaperAlong</span>
+          <SiteMark width={34} />
         </button>
         <div className="file-name">
           <span className={'file-icon' + (isWord ? '' : ' tex')}>{isWord ? 'W' : 'T'}</span>
@@ -1017,6 +1033,7 @@ function Workspace({
             )}
         </div>
         <div className="top-actions">
+          <SiteLinks />
           {profile.enabled && (
             <button
               aria-label="我的项目"
@@ -1607,6 +1624,12 @@ function Workspace({
       {modal === 'settings' && (
         <Dialog title="模型与隐私" close={() => setModal(null)}>
           <div className="edit-body">
+            {profile.site?.hosted && (
+              <p>
+                项目文件保存在平台服务器上。发送或让 AI
+                检索时，平台将按当前账号记录模型用量。普通编辑和同步不会调用模型。
+              </p>
+            )}
             {model ? (
               <p>
                 当前模型为 <b>{model}</b>。点击发送或「让 AI 检索」时请求模型服务。
@@ -1622,7 +1645,9 @@ function Workspace({
                 <p>
                   {location.protocol === 'file:'
                     ? '这是离线单文件版，已禁用联网。要连接 AI，请使用完整服务版。'
-                    : '如需 AI，在部署目录的 .env 中填写兼容 Chat Completions 的服务地址、模型名与密钥，重启服务。详见 .env.example。'}
+                    : profile.site?.hosted
+                      ? '模型权限由平台账号管理，请联系平台管理员。'
+                      : '如需 AI，在部署目录的 .env 中填写兼容 Chat Completions 的服务地址、模型名与密钥，重启服务。详见 .env.example。'}
                 </p>
               </>
             )}

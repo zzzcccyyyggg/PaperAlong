@@ -1,3 +1,4 @@
+import { sessionRestored } from '../workspace/identity';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   CloudError,
@@ -26,6 +27,9 @@ export class SyncQueue {
   state: State = { phase: 'clean' };
   dirty = false;
   active = true;
+  private get locked() {
+    return typeof document !== 'undefined' && !!document.body.dataset.sessionLocked;
+  }
   private timer?: ReturnType<typeof setTimeout>;
   private flight?: Promise<void>;
   private firstChange = 0;
@@ -64,7 +68,7 @@ export class SyncQueue {
     );
   };
   background = () => {
-    if (this.dirty && this.active) void this.flush().catch(() => {});
+    if (this.dirty && this.active && !this.locked) void this.flush().catch(() => {});
   };
   async flush(checkpoint = false): Promise<void> {
     while (this.flight) await this.flight;
@@ -78,7 +82,7 @@ export class SyncQueue {
       this.flight = undefined;
     });
     await this.flight;
-    if (this.dirty) await this.flush();
+    if (this.dirty && !this.locked) await this.flush();
   }
   private async write(checkpoint: boolean) {
     try {
@@ -109,7 +113,8 @@ export class SyncQueue {
     this.report({ phase: 'clean' });
   }
   check = async () => {
-    if (!this.active || this.unsaved || document.hidden || this.state.phase !== 'clean') return;
+    if (this.locked || !this.active || this.unsaved || document.hidden || this.state.phase !== 'clean')
+      return;
     const { owner, project } = this.binding;
     try {
       const { projects } = await listProjects(owner);
@@ -157,6 +162,7 @@ export function useCloud(
       else void queue.check();
     };
     const interval = window.setInterval(queue.check, 45000);
+    window.addEventListener(sessionRestored, queue.background);
     window.addEventListener('online', queue.background);
     window.addEventListener('pagehide', queue.background);
     window.addEventListener('focus', queue.check);
@@ -164,6 +170,7 @@ export function useCloud(
     return () => {
       queue.stop();
       clearInterval(interval);
+      window.removeEventListener(sessionRestored, queue.background);
       window.removeEventListener('online', queue.background);
       window.removeEventListener('pagehide', queue.background);
       window.removeEventListener('focus', queue.check);

@@ -1,6 +1,6 @@
 {
   "name": "paperalong",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Read, discuss and revise Word and LaTeX papers on desktop and mobile.",
@@ -15,7 +15,8 @@
     "test:browser": "node tests/browser.mjs",
     "test:cloud": "node tests/cloud.mjs",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:portable": "node tests/portable.mjs"
+    "test:portable": "node tests/portable.mjs",
+    "test:hosted": "node tests/hosted.mjs"
   },
   "dependencies": {
     "@docx-editor.dev/core": "2.44.0",

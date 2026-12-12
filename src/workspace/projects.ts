@@ -1,8 +1,17 @@
+import { checkSession } from './identity.ts';
 import { openSession, saveSession, type Session } from './session.ts';
 import type { Target } from '../document/model.ts';
+import type { Site } from '../ui/Site';
 
-export type User = { username: string; used: number; quota: number };
-export type Account = { enabled: boolean; user: User | null; registration: boolean };
+export type User = { username: string; displayName?: string; used: number; quota: number };
+export type Account = {
+  enabled: boolean;
+  user: User | null;
+  registration: boolean;
+  site?: Site;
+  version?: string;
+  model?: string | null;
+};
 export type ProjectSummary = {
   format: 'docx' | 'tex';
   words: number;
@@ -77,6 +86,7 @@ async function request(
   } catch {
     throw new CloudError('连接失败，请检查网络后重试。', 0);
   }
+  checkSession(res, owner);
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new CloudError(data.error || '无法访问项目服务，请重试。', res.status);

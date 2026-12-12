@@ -4,19 +4,15 @@ import { createRequire } from 'node:module';
 import { join, sep } from 'node:path';
 import { promisify } from 'node:util';
 
+import { HOST_PROTOCOL, Problem, hostedSessions, platformConfig } from './platform.mjs';
+
+const { version } = createRequire(import.meta.url)('../package.json');
 const MiB = 1024 * 1024;
 const maxWorkspace = 28 * MiB + 4096;
 const lifetime = 30 * 24 * 3600;
 const checkpointInterval = 10 * 60 * 1000;
 const derive = promisify(scrypt);
 const digest = (value) => createHash('sha256').update(value).digest();
-
-class Problem extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 
 function reply(res, code, body) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -27,11 +23,12 @@ const invalid = () => new Problem(400, '请检查请求内容。');
 const missing = () => new Problem(404, '未找到项目或版本。');
 const expired = () => new Problem(401, '请重新登录原账号后再试。');
 
-function sameOrigin(req) {
+function sameOrigin(req, origin) {
   const h = req.headers;
   if (h['sec-fetch-site'] && !['same-origin', 'none'].includes(h['sec-fetch-site'])) return false;
   if (req.method !== 'GET' && h['x-paperalong'] !== '1') return false;
   if (!h.origin) return true;
+  if (origin) return h.origin === origin;
   const protocol = h['x-forwarded-proto'] === 'https' ? 'https' : 'http';
   return h.origin === protocol + '://' + (h['x-forwarded-host'] || h.host);
 }
@@ -345,7 +342,7 @@ function projectStore(db, quota) {
   };
 }
 
-function sessions(db, invite) {
+function sessions(db, invite, origin) {
   let hashing = 0;
   const failures = new Map();
   const period = 60_000;
@@ -369,7 +366,8 @@ function sessions(db, invite) {
       value +
       '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' +
       (value ? lifetime : 0);
-    if (req.headers['x-forwarded-proto'] === 'https') cookie += '; Secure';
+    if (origin ? origin.startsWith('https:') : req.headers['x-forwarded-proto'] === 'https')
+      cookie += '; Secure';
     res.setHeader('Set-Cookie', cookie);
   }
 
@@ -449,6 +447,7 @@ function sessions(db, invite) {
 }
 
 export function makeProjectApi(api, env = process.env) {
+  const { mode, site, origin, logo, host } = platformConfig(env);
   const directory = env.PAPERALONG_DATA_DIR?.trim();
   const invite = env.PAPERALONG_INVITE?.trim();
   const registration = !!directory && !!invite;
@@ -460,42 +459,70 @@ export function makeProjectApi(api, env = process.env) {
     if (invite?.length > 256) throw Error('PAPERALONG_INVITE 最多 256 个字符。');
     db = database(directory);
     projects = projectStore(db, mb * MiB);
-    auth = sessions(db, invite);
+    auth = host ? hostedSessions(db, host) : sessions(db, invite, origin);
   }
 
+  const space = (profile) => (profile?.quotaMB ? projectStore(db, profile.quotaMB * MiB) : projects);
   let uploads = 0;
   async function route(req, res) {
     const { method, url } = req;
-    const account = (username) => ({
+    const account = (username, profile) => ({
       enabled: !!directory,
-      user: username ? projects.user(username) : null,
+      user: username
+        ? { ...space(profile).user(username), ...(profile && { displayName: profile.displayName }) }
+        : null,
       registration,
+      ...(site && { site }),
+      ...(host && { version, model: profile?.model ?? null }),
     });
     res.setHeader('Cache-Control', 'no-store');
-    if (directory && !sameOrigin(req)) throw new Problem(403, '请从工作台中发送请求。');
-    if (url === '/api/account' && method === 'GET') return reply(res, 200, account(auth?.current(req)));
+    if (method === 'GET') {
+      if (url === '/api/health')
+        return reply(res, 200, { ok: true, version, protocol: HOST_PROTOCOL, mode });
+      if (url === '/api/logo' && logo) {
+        res.writeHead(200, { 'Content-Type': logo.type, 'X-Content-Type-Options': 'nosniff' });
+        return res.end(logo.bytes);
+      }
+      if (host && url === '/api/auth/start') return auth.start(req, res);
+      if (host && url.startsWith('/api/auth/callback?')) return auth.finish(req, res);
+    }
+    if ((directory || origin) && !sameOrigin(req, origin))
+      throw new Problem(403, '请从工作台中发送请求。');
+    if (url === '/api/account' && method === 'GET') {
+      const user = await auth?.current(req);
+      return reply(res, 200, host ? account(user?.username, user) : account(user));
+    }
     if (!directory || url === '/api/status') return api(req, res);
     if (method === 'POST') {
       if (url === '/api/register' || url === '/api/login') {
+        if (host) throw missing();
         const username = await auth.begin(req, res, url === '/api/register');
         return reply(res, 200, account(username));
       }
       if (url === '/api/logout') {
         await read(req);
-        if (auth.current(req)) auth.requireUser(req);
-        auth.end(req, res);
+        if (!host && auth.current(req)) auth.requireUser(req);
+        await auth.end(req, res);
         return reply(res, 200, account());
       }
     }
-    const username = auth.requireUser(req);
-    if (url === '/api/assist' || url === '/api/research') return api(req, res);
+    if (url === '/api/assist' || url === '/api/research') {
+      if (!host) auth.requireUser(req);
+      return api(req, res, host ? auth.complete : undefined);
+    }
+    const user = await auth.requireUser(req);
+    const username = host ? user.username : user;
+    function present(result) {
+      if (host && result.user) result.user.displayName = user.displayName;
+      return result;
+    }
     const path = /^\/api\/projects(?:\/([a-f0-9-]{36})(?:\/(versions)(?:\/([1-9]\d{0,14}))?)?)?$/u.exec(
       url,
     );
     if (!path) throw missing();
     const [, id, versions, revision] = path;
     if (method === 'GET') {
-      if (!id) return reply(res, 200, projects.index(username));
+      if (!id) return reply(res, 200, present(space(user).index(username)));
       if (versions && !revision) return reply(res, 200, projects.versions(username, id));
       const result = projects.load(username, id, revision ? Number(revision) : undefined);
       res.writeHead(200, {
@@ -514,30 +541,32 @@ export function makeProjectApi(api, env = process.env) {
       uploads++;
       try {
         const bytes = await read(req, true);
-        auth.requireUser(req);
-        const result = projects.mutate(username, id, expected, {
+        const latest = await auth.requireUser(req);
+        const result = space(latest).mutate(username, id, expected, {
           name,
           summary,
           bytes,
           checkpoint: req.headers['x-checkpoint'] === '1',
           copySource: req.headers['x-copy-source'],
         });
-        return reply(res, id ? 200 : 201, result);
+        return reply(res, id ? 200 : 201, present(result));
       } finally {
         uploads--;
       }
     }
     if (id && (method === 'PATCH' || method === 'DELETE')) {
       const data = await read(req);
-      auth.requireUser(req);
+      const latest = await auth.requireUser(req);
       if (!Number.isSafeInteger(data.revision) || data.revision < 1) throw invalid();
       return reply(
         res,
         200,
-        projects.mutate(username, id, data.revision, {
-          name: method === 'PATCH' ? nameOf(data.name) : undefined,
-          remove: method === 'DELETE',
-        }),
+        present(
+          space(latest).mutate(username, id, data.revision, {
+            name: method === 'PATCH' ? nameOf(data.name) : undefined,
+            remove: method === 'DELETE',
+          }),
+        ),
       );
     }
     throw missing();
@@ -551,6 +580,7 @@ export function makeProjectApi(api, env = process.env) {
       reply(res, 500, { error: '服务暂时不可用。请保留本地工作稿，稍后重试。' });
     }
   };
+  handler.origin = origin;
   handler.close = () => db?.close();
   return handler;
 }

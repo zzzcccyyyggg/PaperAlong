@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Account, Project, ProjectSummary } from '../workspace/projects';
+import { SiteLinks, SiteMark, useSite } from './Site';
 import './home.css';
 
 export type Focus = 'draft' | 'proposal';
@@ -126,7 +127,9 @@ export function Home({
   canRename,
   children,
 }: Props) {
+  const site = useSite();
   const user = account.user;
+  const displayName = user?.displayName?.trim() || (site.hosted ? '我的账号' : (user?.username ?? ''));
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | Focus>('all');
   const [sort, setSort] = useState('time');
@@ -158,9 +161,9 @@ export function Home({
               </button>
             )}
             <div className="home-logo">
-              <img src="/mark.svg" alt="" width={36} />
-              PaperAlong
+              <SiteMark width={36} />
             </div>
+            <SiteLinks />
             {user ? (
               <div className="home-account">
                 <div className="home-space">
@@ -169,15 +172,26 @@ export function Home({
                   </span>
                   <progress aria-label="已使用空间" value={user.used} max={user.quota} />
                 </div>
-                <span className="home-avatar">{Array.from(user.username)[0].toUpperCase()}</span>
-                <strong title={user.username}>{user.username}</strong>
+                <span className="home-avatar" aria-hidden="true">
+                  {Array.from(displayName)[0]?.toUpperCase()}
+                </span>
+                <strong title={displayName}>{displayName}</strong>
                 <button onClick={logout} aria-label="退出登录" title="退出登录">
                   <LogOut />
                 </button>
               </div>
+            ) : site.hosted && !current ? (
+              <div className="home-sign">
+                <a className="site-login main-btn" href="/api/auth/start">
+                  登录
+                  <ArrowUpRight />
+                </a>
+              </div>
             ) : account.enabled ? (
               <div className="home-sign">
-                {account.registration && <button onClick={() => form(true)}>注册账号</button>}
+                {!site.hosted && account.registration && (
+                  <button onClick={() => form(true)}>注册账号</button>
+                )}
                 <button className="outline-btn" onClick={() => form(false)}>
                   登录
                 </button>
