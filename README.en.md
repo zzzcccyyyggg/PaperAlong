@@ -36,15 +36,25 @@ Editing, saving, exporting and local reference matching do not invoke a model. D
 
 ![Selecting text opens a toolbar beside the passage](docs/selection.png)
 
-Click or tap in **正文** and type. Enter splits the text at the caret. Backspace at the start of a paragraph or Delete at the end joins adjacent prose. Copy, cut, replace, paste plain text or request a rewrite across paragraphs. A paste or an accepted rewrite takes one undo step. Cloud projects autosave edits directly. For local work, download a private workspace before leaving. Workspaces with blank paragraphs or merged source paragraphs require a client with continuous editing support.
+Click or tap in **正文** to place the caret and start writing. Enter starts a new paragraph at the caret. Backspace at the beginning or Delete at the end joins adjacent text. Select anything from a word to several pages, then type to replace it, copy, cut or paste plain text. You can undo a run of typing, a paste or an accepted suggestion in one step.
 
-Select a phrase in the reading view and choose **问 AI**, **润色** or **扩写**. On mobile use **润色**, or press `Alt + K` on desktop. Choose a conversation in the card and preview the request before sending. **采纳** applies a suggestion. For a selection within one paragraph, **先改一改** opens the suggestion in the focus editor.
+- **Ask about a passage.** Select the text first. On desktop choose **问 AI**, **润色** or **扩写**, or press `Alt + K`. On a phone, long-press and adjust the selection handles. Tap **润色** to open the selection assistant or **讨论** for the full conversation. Each model request accepts up to 6,000 UTF-16 code units of selected text.
+- **Review the reply.** Choose a conversation in the card and preview the request before sending. Use **先改一改** to refine the proposal in the focus editor or **采纳** to apply it.
+- **Try a draft.** Cloud projects autosave edits to the manuscript. For a separate draft, place the caret where you want to insert text and choose **打草稿**. Resume with **继续草稿** and insert it with **添加到正文**. For local work, download a private workspace before leaving.
+
+## Edit on the Word page
+
+When you open a DOCX, **正文** shows editable pages using the paper dimensions and margins in the file. The workspace reads the manuscript's fonts, sizes, colors, line spacing, alignment and indents. It also displays common table widths, borders and shading, plus recognizable header and footer text and page numbers.
+
+Desktop and mobile both start with **适应宽度** (fit width). Select **缩放** or the current percentage to zoom the whole page while retaining the original font sizes and line spacing. Use **版式** for a read-only check with the document engine, then return to **正文** to keep writing.
+
+The browser paginates the text using available fonts. A substitute font can change wrapping and page breaks. Complex tables, floating objects, header and footer graphics, and custom page numbering can look different or be missing. Neither view guarantees a pixel-perfect match with Microsoft Word. Check the exported file in the target application before submission.
 
 ## Start a paper and sync a project
 
 Choose **导入论文** to open a DOCX, single UTF-8 TeX file or .paperalong workspace. You can also drop a file onto the page. Guests open it locally. Signed-in authors can choose **仅在本机打开** for local editing or **保存到云端** to create a separate synced project, even if a project has the same name. Importing does not call a model. PDFs belong in the reference library.
 
-Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. With only a title, the cursor starts on an empty body line. Use **打草稿** to draft a batch of paragraphs before inserting them. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
+Choose **新建论文** and enter a title for a new DOCX or LaTeX document. You can paste existing text or start with just a title. The caret starts on an empty line beneath the title when the body is blank. Word supports tracking inserted text and paragraph breaks. The TeX exporter escapes new prose.
 
 Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
 
@@ -58,7 +68,7 @@ Use **继续写作** in the outline or `Alt + J` to resume drafts, suggestions a
 
 ## Write on a phone
 
-The focus editor and the new paragraph editor share cursor controls, paired punctuation and local undo. **添加并继续** keeps the keyboard focused and starts a new typing history.
+Tap the page and type. To try wording before committing it, **打草稿** and the focus editor offer caret controls, paired punctuation and local undo. **添加并继续** inserts the draft and keeps the keyboard focused for your next draft.
 
 <p align="center">
   <img src="docs/phone-writing.png" width="31%" alt="Focus editor and local undo">
@@ -67,12 +77,12 @@ The focus editor and the new paragraph editor share cursor controls, paired punc
 </p>
 
 1. Select a passage and tap **编辑**. Use the arrow buttons to undo or redo typing, insert paired punctuation, and restore missing placeholders at the cursor. Tap **对照** to compare both versions.
-2. Move to the previous or next editable paragraph, or between cells in a table. Leaving the editor with **收起** or moving on retains unfinished text and the cursor in this tab. Resume with **草稿** or **续写**.
-3. Tap **应用修改** to commit one edit or **应用并继续** to commit and advance. Each applied edit has its own undo step. Text containing line breaks or incomplete placeholders can be kept as a draft.
+2. Use **上一处** and **下一处** to move between editable passages, or **上一格** and **下一格** to move between table cells. Leaving the editor with **收起** or moving on retains unfinished text and the cursor in this tab. Resume with **草稿** or **续写**.
+3. Tap **应用修改** to commit one edit or **应用并继续** to commit and advance. Each applied edit has its own undo step. You can save an unfinished change as a draft, including text with missing placeholders.
 4. **交给 AI** previews your draft in the active conversation. Sending a message sends that draft. The draft replaces the candidate for that message. Returning to writing, changing conversations or closing the assistant clears the attachment.
-5. In local mode, save a private workspace before closing or refreshing. New paragraphs and citation entries require 0.5.0 or later. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
+5. In local mode, save a private workspace before closing or refreshing. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
 
-On desktop, use the focus editor button or `Shift + F2` for the same workflow.
+On desktop, use the focus editor button or `Shift + F2` for the same workflow. Use an up-to-date client on both devices for workspaces with blank lines, merged text or selections containing paragraph breaks.
 
 ## Read on a phone
 
@@ -82,20 +92,20 @@ On desktop, use the focus editor button or `Shift + F2` for the same workflow.
   <img src="docs/phone-review.png" width="32%" alt="Mobile suggestion review">
 </p>
 
-Use the outline to jump to a heading, adjust text size with **Aa**, then tap a paragraph. The bottom toolbar lets you edit, take notes or open the assistant. Download or share a copy with supported browsers. Use cloud projects or transfer a private workspace file.
+Use the outline to jump to a heading. Zoom Word pages with **缩放**. For LaTeX, use **Aa** to adjust text size and line spacing or **源码** to view the source. Long-press and select text to bring up the bottom toolbar for editing, notes and discussion. Download or share a copy with supported browsers. Use cloud projects or transfer a private workspace file.
 
 On a phone use a browser that can open local HTML files or host the app behind a private, authenticated HTTPS proxy. The loopback address on your laptop is local to that laptop. Set the proxy's upstream Host to `127.0.0.1:4173`. Overwrite `X-Forwarded-Host` with the public host and `X-Forwarded-Proto` with `https`. Allow uploads of 30 MiB. There are no model billing controls.
 
 ## Continue an edit
 
-- On desktop, select prose without a draft and press `F2` to edit it in context. Apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`. Table cells use a larger edit dialog.
+- On desktop, select text and press `F2` to edit the selection separately. In the inline editor, apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`.
 - Changing the selection keeps your current conversation open. Use **+** to start a separate discussion about the same passage. Switch conversations in the drop-down without losing the selection. The pencil button lets you rename or delete a conversation.
 - In **记录**, choose **对话** to resume a conversation, including an unsent draft or pending suggestion. Replies stay with the passage that started the request. If the original wording has changed, older suggestions are available for reference only.
-- Choose **已改段落** to compare individual paragraphs to the original. Restoring one paragraph is undoable. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
+- Choose **记录 → 修改记录** to compare changes with the original. Use **还原** to restore the displayed text or **移除新增内容** to remove an addition. Use **撤销** to reverse a recent merge or deletion in one step. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
 
 ![Compare changes with the original document](docs/changes.png)
 
-For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **导入论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **导入论文**. The app restores your approximate reading position. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
 
 ## Work with sources
 
@@ -123,11 +133,11 @@ Use **讨论** to discuss a passage and **改写** to request a proposal. Refine
 
 - Files are parsed in the browser. Each regular request sends any reference excerpts along with the selection, instruction, current candidate and up to four recent turns from the active conversation across selections to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
 - Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
-- In local mode, save a private workspace before refreshing, switching files or closing the page. Font size and line spacing persist locally. The current cloud project ID is kept in session storage for reloads. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
+- In local mode, save a private workspace before refreshing, switching files or closing the page. Word zoom affects only the current view. LaTeX font size and line spacing persist locally. The current cloud project ID is kept in session storage for reloads. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
 
 ## Scope
 
-The file limit is 20 MB. Structural edits stop at protected fields, table boundaries and complex layout elements. Text moved between paragraphs may inherit the destination formatting. [EigenPal Core](https://github.com/eigenpal/docx-editor) handles DOCX parsing, layout and targeted edits. Layout preview is read-only. Existing tracked revisions and complex structures can make individual paragraphs read-only. Export reopens the result to check document text, revision consistency and protected objects.
+The file limit is 20 MB. Structural edits stop at protected fields, table boundaries and complex layout elements. Moved text can inherit its destination formatting. [EigenPal Core](https://github.com/eigenpal/docx-editor) handles DOCX parsing, layout and targeted edits. The **版式** preview is read-only. Existing tracked revisions and complex structures can restrict editing in the affected text. Export reopens the result to check document text, revision consistency and protected objects.
 
 LaTeX support covers simple prose, commands, citations and some inline math. Complex environments may appear only in source view. The app does not compile TeX projects. Keep the original, and verify layout, fields, and revisions in your target editor before submission.
 

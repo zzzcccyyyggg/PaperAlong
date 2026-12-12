@@ -85,7 +85,7 @@ export function InlineEdit({ target, cancel, commit, sync, status }: InlineEdito
       >
         <div className="edit-meta">
           <PencilLine />
-          {partial ? '编辑选句' : '编辑段落'}
+          {partial ? '编辑选句' : '编辑选文'}
           <span>{displayText(target, value).length} 字</span>
         </div>
         <textarea

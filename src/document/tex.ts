@@ -1,6 +1,6 @@
 import { openable, type DocumentFile, type Block, type Guard } from './model.ts';
 
-const unsafe = '保留 LaTeX 结构，本段仅供讨论。';
+const unsafe = '保留 LaTeX 结构，此处仅供讨论。';
 const special = /[\\{}$%&_^#~]/u;
 
 // All new paragraphs arrive as prose, including text copied from a
@@ -175,7 +175,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
       preambleTitle = b;
     }
   }
-  if (!blocks.length) throw new Error('未找到可读段落，请打开有正文的单个 .tex 文件。');
+  if (!blocks.length) throw new Error('未找到可读文字，请打开有正文的单个 .tex 文件。');
   return {
     name,
     format: 'tex',
@@ -214,7 +214,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
         // Insert after the complete physical source line, including trailing
         // comments, or after \maketitle for a title in the preamble.
         while (current[index] && !lines.has(current[index].id)) {
-          if (cursor > boundary || original.noInsert) throw Error('无法在此处写入新段落。');
+          if (cursor > boundary || original.noInsert) throw Error('无法在此处写入内容。');
           parts.push(
             source.slice(cursor, boundary),
             eol,
@@ -225,7 +225,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
           if (current[index] && lines.has(current[index].id)) parts.push(eol);
         }
       }
-      if (index !== current.length) throw Error('无法在此处写入新段落。');
+      if (index !== current.length) throw Error('无法在此处写入内容。');
       return new TextEncoder().encode(parts.join('') + source.slice(cursor));
     },
   };

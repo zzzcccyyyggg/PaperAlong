@@ -116,6 +116,8 @@ export function reveal(root: HTMLElement) {
   if (!caret.height && sel.focusNode instanceof Element) caret = sel.focusNode.getBoundingClientRect();
   if (!caret.height) return;
   const rect = area.getBoundingClientRect();
+  if (caret.left < rect.left + 8) area.scrollBy(caret.left - rect.left - 14, 0);
+  else if (caret.right > rect.right - 8) area.scrollBy(caret.right - rect.right + 14, 0);
   const top = Math.max(rect.top, viewport?.offsetTop ?? 0) + 12;
   const bottom =
     Math.min(rect.bottom, (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight)) -

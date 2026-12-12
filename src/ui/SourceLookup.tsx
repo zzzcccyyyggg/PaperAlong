@@ -119,7 +119,7 @@ function SourceCard({ entry, source, passage }: Item & { passage?: string }) {
               </div>
               <Passage key={at} text={part.text} query={input.trim()} />
               {!query && part === related && (
-                <p className="hint">按所在段落匹配，请核对原文能否支持这处表述。</p>
+                <p className="hint">按附近文字匹配，请核对原文能否支持这处表述。</p>
               )}
             </>
           ) : (

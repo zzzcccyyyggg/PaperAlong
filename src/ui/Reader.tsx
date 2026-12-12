@@ -4,6 +4,8 @@ import katex from 'katex';
 import { flushSync } from 'react-dom';
 import type { CSSProperties } from 'react';
 import { bindBody, moveCaret, passageAt, textRange, type Editing } from './body';
+import { useWordPages, wordText, wordParagraph, wordRow } from './wordPages';
+import type { WordLayout } from '../document/wordLayout';
 import { quotePassage } from '../document/passage';
 import './body.css';
 import { SelectionTools, type QuickAction } from './SelectionTools';
@@ -63,7 +65,20 @@ function Picture({ image }: { image: NonNullable<Guard['picture']> }) {
   return (
     <span className="figure" onClick={(e) => e.stopPropagation()}>
       <button type="button" aria-label="放大插图" onClick={() => setZoom(true)}>
-        <img src={url} alt="论文插图" loading="lazy" onError={() => setFailed(true)} />
+        <img
+          src={url}
+          alt="论文插图"
+          style={
+            image.widthPt
+              ? {
+                  width: image.widthPt + 'pt',
+                  aspectRatio: image.heightPt ? image.widthPt / image.heightPt : undefined,
+                }
+              : undefined
+          }
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
       </button>
       {zoom && (
         <Dialog title="查看插图" close={() => setZoom(false)}>
@@ -83,6 +98,7 @@ type Sources = {
 
 function Parts({ block, active, sources }: { block: Block; active?: Target; sources: Sources }) {
   const markers = citationMarkers(block, sources.numbers);
+  const styles = block.word?.runs ?? block.styles;
   const ranges: { start: number; end: number; guard?: Guard; marker?: number; style?: RunStyle }[] = [];
   let pos = 0,
     run = 0,
@@ -91,8 +107,8 @@ function Parts({ block, active, sources }: { block: Block; active?: Target; sour
   // Keep one plain text node per interval. A Word run can end inside an
   // atomic field or a citation. Neither may split into two interactive parts.
   while (pos < block.text.length) {
-    while (block.styles && run < block.styles.length && block.styles[run].end <= pos) run++;
-    const span = block.styles?.[run];
+    while (styles && run < styles.length && styles[run].end <= pos) run++;
+    const span = styles?.[run];
     const style = span && span.start <= pos ? span : undefined;
     const guard = block.guards[lock];
     const marker = markers[mark];
@@ -124,7 +140,7 @@ function Parts({ block, active, sources }: { block: Block; active?: Target; sour
         data-end={end}
         contentEditable={guard || marker ? false : undefined}
         data-guard={guard?.type}
-        style={runStyle(style)}
+        style={block.word && style ? wordText(style) : runStyle(style)}
         className={(selected ? 'highlight ' : '') + (marker ? 'citation-marker' : '')}
         title={guard ? '受保护内容 · 修改时保留' : marker ? '查看文献与摘录' : undefined}
         role={marker ? 'button' : undefined}
@@ -164,6 +180,9 @@ function Parts({ block, active, sources }: { block: Block; active?: Target; sour
 
 type ReaderProps = {
   blocks: Block[];
+  word?: WordLayout;
+  zoom: number;
+  version: number;
   editor?: InlineEditor;
   editing: Editing;
   fresh: boolean;
@@ -184,19 +203,16 @@ type ReaderProps = {
 // a drag. The CSS Highlight API can mark a subrange without splitting that node.
 const customHighlight =
   typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
-const noop = () => {};
 const Line = memo(function Line({
   block,
   active,
   noted,
-  onSelect,
   sources,
 }: {
   sources: Sources;
   block: Block;
   active?: Target;
   noted: boolean;
-  onSelect: ReaderProps['onSelect'];
 }) {
   const Tag =
     block.kind === 'title'
@@ -209,19 +225,19 @@ const Line = memo(function Line({
   return (
     <Tag
       className={'line ' + block.kind + (noted ? ' noted' : '')}
-      style={{
-        textAlign: block.alignment,
-        textIndent: block.firstLineEm ? block.firstLineEm + 'em' : undefined,
-        paddingInlineStart:
-          block.firstLineEm && block.firstLineEm < 0 ? -block.firstLineEm + 'em' : undefined,
-      }}
+      style={
+        block.word
+          ? wordParagraph(block)
+          : {
+              textAlign: block.alignment,
+              textIndent: block.firstLineEm ? block.firstLineEm + 'em' : undefined,
+              paddingInlineStart:
+                block.firstLineEm && block.firstLineEm < 0 ? -block.firstLineEm + 'em' : undefined,
+            }
+      }
       data-block={block.id}
       title={block.readonly}
       aria-label={block.kind === 'heading' ? displayText(targetFor(block)) : undefined}
-      onClick={() => {
-        if (!window.getSelection()?.isCollapsed || !block.text.trim()) return;
-        onSelect(targetFor(block));
-      }}
     >
       {block.text ? <Parts block={block} active={active} sources={sources} /> : <br />}
     </Tag>
@@ -230,6 +246,9 @@ const Line = memo(function Line({
 
 export function Reader({
   blocks,
+  word,
+  zoom,
+  version,
   editor,
   editing,
   fresh,
@@ -250,6 +269,7 @@ export function Reader({
   const body = useRef<HTMLDivElement>(null);
   const actions = useRef(editing);
   const [generation, redraw] = useState(0);
+  const { pages, width } = useWordPages(body, word, blocks, zoom, generation, version, !!editor);
   // IME usually touches just one paragraph. Retire only its DOM nodes so
   // the rest of a long article (including decoded images) stays mounted.
   const epochs = useRef(new WeakMap<Block, number>());
@@ -352,15 +372,30 @@ export function Reader({
         block={block}
         active={!partial && active?.block === block ? active : undefined}
         sources={sources}
-        onSelect={editor ? noop : onSelect}
         noted={noted.has(block.id)}
       />
     );
-  const items = [];
+  const items: React.ReactNode[] = [];
+  let section = 0;
+  function append(block: Block, node: React.ReactNode) {
+    if (!word) return items.push(node);
+    section = word.blocks.get(block.id)?.section ?? section;
+    items.push(
+      <div
+        key={block.id}
+        className="word-row"
+        data-section={section}
+        data-row={block.id}
+        style={wordRow(word, section, width)}
+      >
+        {node}
+      </div>,
+    );
+  }
   let i = 0;
   while (i < blocks.length) {
     const b = blocks[i++];
-    if (!b.cell) items.push(line(b));
+    if (!b.cell) append(b, line(b));
     else {
       const rows: Block[][][] = [];
       function put(c: Block) {
@@ -370,15 +405,30 @@ export function Reader({
       }
       put(b);
       while (blocks[i]?.cell?.table === b.cell.table) put(blocks[i++]);
-      items.push(
+      const table = word?.tables.get(b.cell.table);
+      append(
+        b,
         <div key={'table' + b.cell.table} className="table-scroll">
-          <table>
+          <table style={table?.style}>
+            {table?.columns.length ? (
+              <colgroup>
+                {table.columns.map((w, n) => (
+                  <col key={n} style={{ width: w + '%' }} />
+                ))}
+              </colgroup>
+            ) : null}
             <tbody>
               {rows.map((r, j) => (
                 <tr key={j}>
-                  {r.map((cell, k) => (
-                    <td key={k}>{cell.map(line)}</td>
-                  ))}
+                  {r.map((cell, k) => {
+                    const spec = table?.cells[j]?.[k];
+                    if (spec?.rowSpan === 0) return null;
+                    return (
+                      <td key={k} rowSpan={spec?.rowSpan} colSpan={spec?.colSpan} style={spec?.style}>
+                        {cell.map(line)}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -390,7 +440,7 @@ export function Reader({
   return (
     <article
       ref={article}
-      className="paper"
+      className={word ? 'paper word-paper' : 'paper'}
       onClick={(e) => {
         const root = body.current;
         if (
@@ -407,30 +457,51 @@ export function Reader({
       }}
     >
       <div
-        ref={body}
-        className="manuscript"
-        role={editor ? undefined : 'textbox'}
-        aria-label="论文正文"
-        aria-multiline="true"
-        onKeyUp={(e) => {
-          if (
-            !editor &&
-            e.target === e.currentTarget &&
-            !e.nativeEvent.isComposing &&
-            /^(Arrow.*|Home|End|PageUp|PageDown|Escape)$/.test(e.key) &&
-            getSelection()?.isCollapsed
-          )
-            onCaret();
-        }}
-        onClick={(event) => {
-          if (event.target instanceof Element && event.target.closest('.line:has(>br:only-child)'))
-            onCaret();
-        }}
-        contentEditable={!editor}
-        suppressContentEditableWarning
-        spellCheck={false}
+        className={word ? 'word-surface' : undefined}
+        style={word ? { width: width + 'pt' } : undefined}
       >
-        <div key={generation}>{items}</div>
+        {word && <div aria-hidden="true" className="word-pages" ref={pages} />}
+        <div
+          ref={body}
+          className="manuscript"
+          role={editor ? undefined : 'textbox'}
+          aria-label="论文正文"
+          aria-multiline="true"
+          onKeyUp={(e) => {
+            if (
+              !editor &&
+              e.target === e.currentTarget &&
+              !e.nativeEvent.isComposing &&
+              /^(Arrow.*|Home|End|PageUp|PageDown|Escape)$/.test(e.key) &&
+              getSelection()?.isCollapsed
+            )
+              onCaret();
+          }}
+          onClick={(event) => {
+            if (
+              editor ||
+              !getSelection()?.isCollapsed ||
+              !(event.target instanceof Element) ||
+              event.target.closest('button,[role=button]')
+            )
+              return;
+            onCaret();
+            if (event.target === body.current) {
+              const last = blocks.at(-1)!;
+              const first = blocks[0];
+              const lines = body.current.querySelectorAll('.line');
+              if (event.clientY > lines[lines.length - 1].getBoundingClientRect().bottom)
+                moveCaret(body.current, { block: last, offset: last.text.length });
+              else if (event.clientY < lines[0].getBoundingClientRect().top)
+                moveCaret(body.current, { block: first, offset: 0 });
+            }
+          }}
+          contentEditable={!editor}
+          suppressContentEditableWarning
+          spellCheck={false}
+        >
+          <div key={generation}>{items}</div>
+        </div>
       </div>
       {active && !editor && sameTarget(picked, active) && (
         <SelectionTools
@@ -444,22 +515,20 @@ export function Reader({
       )}
       {active && !editor && (
         <div className="touch-tools">
-          {!active.passage && (
-            <>
-              <button disabled={!!active.block.readonly} onClick={onEdit}>
-                <PencilLine />
-                {hasDraft ? '续写' : '编辑'}
-              </button>
-              <button onClick={onNote}>
-                <NotebookPen />
-                笔记
-              </button>
-              <button aria-label="快速引用" title="快速引用" onClick={onCite}>
-                <Quote />
-                <span>引用</span>
-              </button>
-            </>
-          )}
+          <>
+            <button disabled={!!active.block.readonly} onClick={onEdit}>
+              <PencilLine />
+              {hasDraft ? '续写' : '编辑'}
+            </button>
+            <button onClick={onNote}>
+              <NotebookPen />
+              笔记
+            </button>
+            <button aria-label="快速引用" title="快速引用" onClick={onCite}>
+              <Quote />
+              <span>引用</span>
+            </button>
+          </>
           <button aria-label="选文助手" title="润色或扩写" onClick={() => onQuick('polish')}>
             <WandSparkles />
             {active.block.readonly ? '提问' : '润色'}

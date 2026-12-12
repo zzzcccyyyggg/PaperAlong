@@ -67,7 +67,7 @@ export function Writer({
     preview,
   );
   const { field, composing, value, history } = pad;
-  const index = blocks.indexOf(block);
+  const index = blocks.indexOf(target.passage?.first ?? block);
   const cell = block.cell;
   const partial = target.start > 0 || target.end < block.text.length;
   const changed = value !== target.original;
@@ -78,7 +78,7 @@ export function Writer({
     : partial
       ? '编辑选句'
       : block.kind === 'prose'
-        ? '编辑段落'
+        ? '编辑选文'
         : '编辑文字';
   let heading: Block | undefined;
   for (let i = index; i >= 0; i--) {
@@ -90,7 +90,11 @@ export function Writer({
   const title = heading ? displayText(targetFor(heading)) : '专注写作';
 
   function neighbor(step: number) {
-    for (let i = index + step; i >= 0 && i < blocks.length; i += step) {
+    for (
+      let i = (target.passage && step > 0 ? blocks.indexOf(target.passage.last) : index) + step;
+      i >= 0 && i < blocks.length;
+      i += step
+    ) {
       const b = blocks[i];
       if (cell && b.cell?.table !== cell.table) break;
       if (!cell && (b.cell || b.kind !== 'prose')) continue;
@@ -133,7 +137,7 @@ export function Writer({
       setPreview(false);
       commit(value, to);
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : '请检查本段文字。');
+      setProblem(e instanceof Error ? e.message : '请检查选文。');
     }
   }
   function compare() {
@@ -202,7 +206,7 @@ export function Writer({
           aria-label="修改文字"
           {...pad.props}
           maxLength={MAX_SELECTION * 2}
-          placeholder="写下这一段…"
+          placeholder="在这里修改…"
         />
       </div>
       {(error || problem) && (
@@ -214,11 +218,11 @@ export function Writer({
       <nav onMouseDown={(e) => e.preventDefault()} className="writer-steps" aria-label="切换编辑位置">
         <button disabled={!previous} onClick={() => jump(previous)}>
           <ArrowUp />
-          {cell ? '上一格' : '上一段'}
+          {cell ? '上一格' : '上一处'}
         </button>
         <small>{cloudState || '切换或收起会暂存'}</small>
         <button disabled={!next} onClick={() => jump(next)}>
-          {cell ? '下一格' : '下一段'}
+          {cell ? '下一格' : '下一处'}
           <ArrowDown />
         </button>
       </nav>

@@ -25,12 +25,13 @@ export type Session = {
   notes: Note[];
   discussions: Discussions;
   drafts?: WritingDrafts;
-  composition?: { index: number; value: string };
+  composition?: { index: number; value: string; offset?: number };
   selection?: Target;
   place?: Place;
 };
 type Anchor = { index: number; quote: string } & (
-  | { archived: true; passage?: { start: number; end: number; lastIndex: number } }
+  | { archived: true }
+  | { archived: boolean; passage: { start: number; end: number; lastIndex: number } }
   | { archived: false; start: number; end: number }
 );
 // Non-null edits use final positions, as in previous workspaces. A deleted
@@ -72,13 +73,20 @@ function requireValid(value: unknown): asserts value {
 const isText = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
 const isMode = (m: string) => m === 'discuss' || m === 'revise';
 const isIndex = (i: number, blocks: Block[]) => Number.isSafeInteger(i) && i >= 0 && i < blocks.length;
-function validateComposition({ index, value }: NonNullable<Session['composition']>, book: Manuscript) {
+function validateComposition(
+  { index, value, offset }: NonNullable<Session['composition']>,
+  book: Manuscript,
+) {
   requireValid(
     isIndex(index, book.blocks) &&
       book.canInsertAfter(book.blocks[index]) &&
       isText(value, 32000) &&
       value.length,
   );
+  if (offset !== undefined) {
+    const block = book.blocks[index];
+    requireValid(validOffset(block, offset) && !targetFor(block, offset, offset).guards.length);
+  }
 }
 
 export function isPackage(name: string) {
@@ -153,10 +161,6 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       removed.add(originalIndex);
     }
     if (m.insertions || removed.size) book.loadInsertions(m.insertions ?? [], removed);
-    if (m.composition !== undefined) {
-      requireValid(m.version === 4);
-      validateComposition(m.composition, book);
-    }
     const changed = new Set<number>();
     for (const edit of m.edits) {
       if (edit.after === null) continue;
@@ -173,6 +177,11 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       requireValid(t.original === before);
       book.apply(t, after, m.version === 4);
     }
+    // Offsets refer to the edited text, including shifts of protected fields.
+    if (m.composition !== undefined) {
+      requireValid(m.version === 4);
+      validateComposition(m.composition, book);
+    }
     // Reconstruct the saved state as a baseline. Replaying changes in file order
     // is not a chronological undo history.
     book.beginSession();
@@ -180,12 +189,12 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       requireValid(isIndex(anchor.index, blocks) && typeof anchor.quote === 'string');
       const block = blocks[anchor.index];
       if ('passage' in anchor) {
-        // Old clients see a read-only quote. Only restore a live target if
-        // its exact source span can be reconstructed, without text search.
+        // Earlier readers treat multi-paragraph chats as archived quotes.
+        // Live notes, selection and drafts omit the single-block coordinates
+        // so those readers cannot silently attach them to the first block.
         requireValid(
-          chat &&
-            m.version === 4 &&
-            anchor.archived === true &&
+          m.version === 4 &&
+            anchor.archived === chat &&
             anchor.passage &&
             !('start' in anchor) &&
             !('end' in anchor),
@@ -248,7 +257,12 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       (m.drafts ?? []).map(({ anchor, value, start, end }) => {
         const target = resolve(anchor);
         if (!anchor.archived) {
-          const key = [anchor.index, anchor.start, anchor.end].join('/');
+          const key =
+            'passage' in anchor
+              ? [anchor.index, anchor.passage.start, anchor.passage.lastIndex, anchor.passage.end].join(
+                  '/',
+                )
+              : [anchor.index, anchor.start, anchor.end].join('/');
           requireValid(!target.block.readonly && !liveDrafts.has(key));
           liveDrafts.add(key);
         } else {
@@ -350,9 +364,9 @@ export function saveSession({
   function anchor(t: Target, chat = false): Anchor {
     const index = indices.get(book.get(t.block.id).id)!;
     const quote = displayText(t);
-    if (chat && t.passage && currentPassage(book.blocks, t.passage)) {
+    if (t.passage && currentPassage(book.blocks, t.passage)) {
       const { start, end, last } = t.passage;
-      return { index, quote, archived: true, passage: { start, end, lastIndex: indices.get(last.id)! } };
+      return { index, quote, archived: chat, passage: { start, end, lastIndex: indices.get(last.id)! } };
     }
     return book.blocks[index] === t.block
       ? { index, quote, archived: false, start: t.start, end: t.end }
@@ -370,13 +384,14 @@ export function saveSession({
     const before = targetFor(original).original,
       after = targetFor(b).original;
     if (checkCandidate(targetFor(original), after, true))
-      throw Error('存在超长段落或无法重新导入的特殊标记，请先导出普通副本。');
+      throw Error('文字过长或含有无法重新导入的特殊标记，请先导出普通副本。');
     return [{ index, before, after }];
   });
   file.blocks.forEach((block, originalIndex) => {
     if (!indices.has(block.id))
       edits.push({ originalIndex, before: targetFor(block).original, after: null });
   });
+  const selected = selection ? anchor(selection) : undefined;
   const data: SavedSession = {
     // Use the oldest compatible format. An older client must never
     // silently drop inserted text, in-progress writing or citation metadata.
@@ -384,6 +399,9 @@ export function saveSession({
       insertions.length ||
       edits.some((edit) => !edit.after?.trim()) ||
       composition ||
+      (selected && 'passage' in selected) ||
+      notes.some((note) => note.target.passage) ||
+      drafts?.items.some((draft) => draft.target.passage) ||
       discussions.library.some((r) => r.citations?.length) ||
       discussions.records.some((r) => r.target?.passage)
         ? 4
@@ -411,8 +429,7 @@ export function saveSession({
       place && place.index >= book.blocks.length
         ? { index: book.blocks.length - 1, fraction: 0 }
         : place,
-    selection:
-      selection && book.get(selection.block.id) === selection.block ? anchor(selection) : undefined,
+    selection: selected?.archived ? undefined : selected,
     notes: notes.map((n) => ({ anchor: anchor(n.target), body: n.body })),
     chats: discussions.records.map((entry) => {
       const t = entry.target;

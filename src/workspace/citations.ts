@@ -136,7 +136,9 @@ export function withMarker(target: Target, n: number) {
   const prefix = text.slice(0, text.length - tail.length);
   const marker = '[' + n + ']';
   // The author may have selected up to, but not including, existing markers.
-  const following = !tail && target.block.text.slice(target.end).match(/^(?:\[\d{1,6}\])+/u)?.[0];
+  const source = target.passage?.last ?? target.block;
+  const following =
+    !tail && source.text.slice(target.passage?.end ?? target.end).match(/^(?:\[\d{1,6}\])+/u)?.[0];
   if (following && following.includes(marker)) return text;
   const previous = prefix.lastIndexOf(marker);
   if (previous >= 0 && /^(?:\[\d{1,6}\])+$/u.test(prefix.slice(previous))) return text;
@@ -149,7 +151,6 @@ export function withMarker(target: Target, n: number) {
 }
 
 export function citationPreview(target: Target | undefined, n: number) {
-  if (target?.passage) return { reason: '请将引用插入单句或段落末尾。' };
   if (!target) return { reason: '先选中要标注的原文，才能插入引用。' };
   const { text } = target.block;
   const left = text.slice(Math.max(0, target.end - 7), target.end);

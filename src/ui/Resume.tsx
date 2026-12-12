@@ -16,7 +16,7 @@ function focusOnOpen(row: HTMLButtonElement | null) {
 function description(item: ResumeItem) {
   switch (item.kind) {
     case 'composition':
-      return { label: '新段落', icon: FilePenLine, action: '续写', text: item.composition.value };
+      return { label: '草稿', icon: FilePenLine, action: '续写', text: item.composition.value };
     case 'draft':
       return {
         label: '草稿',

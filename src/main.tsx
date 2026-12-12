@@ -64,7 +64,7 @@ import {
 } from './workspace/session';
 import { Reader, Original } from './ui/Reader';
 import { flushSync } from 'react-dom';
-import { textRange, type Editing } from './ui/body';
+import { textRange, passageAt, type Editing, type Caret } from './ui/body';
 import { currentPassage } from './document/passage';
 import { QuickAssistant, type QuickAction } from './ui/SelectionTools';
 import { SourceLookup } from './ui/SourceLookup';
@@ -429,16 +429,20 @@ function Workspace({
       ? {
           id: book.blocks[session.composition.index].id,
           value: session.composition.value,
+          offset: session.composition.offset,
         }
       : undefined,
   );
   const [lookup, setLookup] = useState<{ number: number; passage: string }>();
   const [action, setAction] = useState<QuickAction>('ask');
   const [insertAt, setInsertAt] = useState(book.blocks.at(-1)!.id);
+  const insertOffset = useRef<number | undefined>(undefined);
+  const pointerCaret = useRef<Caret | undefined>(undefined);
   const unexported = useRef(fresh && !initial);
   const [note, setNote] = useState('');
   const [notes, setNotes] = useState<Note[]>(session.notes);
   const [preview, setPreview] = useState<Uint8Array>();
+  const [wordZoom, setWordZoom] = useState(0);
   const [size, setSize] = useState(() => readPreference('size', 17, 14, 26));
   const [spacing, setSpacing] = useState(() => readPreference('spacing', 1.95, 1.4, 2.5));
   useEffect(() => {
@@ -466,7 +470,7 @@ function Workspace({
   });
   useLayoutEffect(() => {
     if (!preview && scroll.current) restorePlace(scroll.current, place.current);
-  }, [preview, size, spacing]);
+  }, [preview, size, spacing, wordZoom]);
   function remember() {
     if (scroll.current) place.current = readingPlace(scroll.current);
   }
@@ -476,7 +480,11 @@ function Workspace({
   }, [discussions, profile.user, initial]);
   function liveSession(): Session {
     const append = composition?.value
-      ? { index: book.blocks.indexOf(book.get(composition.id)), value: composition.value }
+      ? {
+          index: book.blocks.indexOf(book.get(composition.id)),
+          value: composition.value,
+          offset: composition.offset,
+        }
       : undefined;
     return { book, notes, selection, discussions, drafts, place: place.current, composition: append };
   }
@@ -684,10 +692,10 @@ function Workspace({
     go(b.id, true);
     if (b.id !== n.id) {
       select(targetFor(b));
-      setMessage('原段落已移除，已定位到相邻段落');
+      setMessage('原文已移除，已定位到附近');
       return;
     }
-    if (n.target.block === b) {
+    if (n.target.passage ? currentPassage(book.blocks, n.target.passage) : n.target.block === b) {
       select(n.target);
       return;
     }
@@ -696,7 +704,7 @@ function Workspace({
     if (pos !== -1 && pos === b.text.lastIndexOf(source)) select(targetFor(b, pos, pos + source.length));
     else {
       select(targetFor(b));
-      setMessage('原句有变化，已定位到所在段落');
+      setMessage('原句有变化，已定位到附近');
     }
   }
   function side(target: Panel = 'assistant') {
@@ -706,7 +714,6 @@ function Workspace({
     if (innerWidth <= 1090) setLeft(false);
   }
   function edit(focus = false) {
-    if (selection?.passage) return;
     if (!selection) {
       setMessage('请先划选文字');
       return;
@@ -716,12 +723,13 @@ function Workspace({
       return;
     }
     window.getSelection()?.removeAllRanges();
-    if ((queue && current?.cell) || focus || isMobile() || writing) write(selection);
+    if (selection.passage || (queue && current?.cell) || focus || isMobile() || writing)
+      write(selection);
     else setModal('edit');
   }
   function write(t: Target) {
     if (t.original.length > MAX_SELECTION * 2) {
-      setProblem('这一段过长，请先划选要编辑的句子。');
+      setProblem('选文过长，请先划选要编辑的句子。');
       return;
     }
     window.getSelection()?.removeAllRanges();
@@ -795,9 +803,16 @@ function Workspace({
     } else if (kept)
       setMessage(queue ? '已保留草稿，自动同步到项目' : '草稿已暂存，导出私人工作稿可保留');
   }
+  function replaceSelected(target: Target, text: string) {
+    const p = target.passage;
+    if (!p) return book.apply(target, text);
+    if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
+    if (target.block.readonly) throw Error(target.block.readonly);
+    return book.replaceRange(p.first, p.start, p.last, p.end, text).block;
+  }
   function commitWriting(text: string, next?: Target) {
     if (!selection) return;
-    book.apply(selection, text);
+    replaceSelected(selection, text);
     drafts.remove(selection);
     afterChange(false, false, next);
     if (!next) setMessage('修改已应用，可撤销');
@@ -815,6 +830,15 @@ function Workspace({
     for (const change of edit.passages ?? (edit.structural ? [] : [edit])) {
       discussions.changed(change, accepted && !edit.structural);
       drafts.changed(change);
+      if (composition?.offset != null)
+        setComposition((previous) => {
+          if (previous?.offset == null || previous.id !== change.before.block.id) return previous;
+          const pos = targetFor(change.before.block, previous.offset, previous.offset);
+          const next = translate(pos, change);
+          return next.block === pos.block
+            ? { ...previous, id: change.after.block.id, offset: undefined }
+            : { ...previous, id: next.block.id, offset: next.end };
+        });
       setNotes((list) => {
         const next = list.map((n) => {
           const moved = translate(n.target, change);
@@ -839,13 +863,9 @@ function Workspace({
   function apply(text: string, accepted = false) {
     if (!selection) return;
     try {
-      const p = selection.passage;
-      if (p) {
-        if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
-        if (selection.block.readonly) throw Error(selection.block.readonly);
-        book.replaceRange(p.first, p.start, p.last, p.end, text);
-        if (accepted) discussions.find(selection)?.update({ proposal: '', problem: '' });
-      } else book.apply(selection, text);
+      replaceSelected(selection, text);
+      if (accepted && selection.passage)
+        discussions.find(selection)?.update({ proposal: '', problem: '' });
       if (queue && inlineEditing) drafts.remove(selection);
       afterChange(accepted);
       setMessage('修改已应用，可撤销');
@@ -854,16 +874,23 @@ function Workspace({
     }
   }
   const lastWritable = () => book.blocks.findLast((b) => book.canInsertAfter(b));
+  function caretPosition() {
+    const root = scroll.current?.querySelector<HTMLElement>('.manuscript');
+    const pick = root && passageAt(root, book.blocks);
+    if (pick && pick.first === pick.last && pick.start === pick.end)
+      return { block: pick.first, offset: pick.start };
+  }
   function startInsertion() {
+    const caret = composition ? undefined : (pointerCaret.current ?? caretPosition());
+    pointerCaret.current = undefined;
     const block = composition
       ? book.get(composition.id)
-      : !current
-        ? lastWritable()
-        : (selection?.passage?.last ?? current);
+      : (caret?.block ?? selection?.passage?.last ?? current ?? lastWritable());
     if (!block || !book.canInsertAfter(block)) {
-      setProblem('请选择可编辑的正文段落，在该段后添加新内容。');
+      setProblem('请将光标放在可编辑的正文中。');
       return;
     }
+    insertOffset.current = composition?.offset ?? caret?.offset;
     setInsertAt(block.id);
     setModal('insert');
   }
@@ -872,13 +899,16 @@ function Workspace({
     const at = book.get(insertAt);
     const index = book.blocks.indexOf(at);
     const n = book.blocks.length;
-    book.insertAfter(at, composition.value);
+    const offset = composition.offset;
+    if (offset != null) book.replaceRange(at, offset, at, offset, composition.value);
+    else book.insertAfter(at, composition.value);
     const last = book.blocks[index + book.blocks.length - n];
     setComposition(undefined);
     afterChange();
     setSelection(targetFor(last));
     go(last.id, 'nearest');
     if (again) {
+      insertOffset.current = undefined;
       setInsertAt(last.id);
       setModal('insert');
     } else setMessage('已添加到正文，可撤销');
@@ -888,13 +918,13 @@ function Workspace({
     if (!at) throw Error('未找到可插入的位置，请先复制参考文献。');
     book.insertAfter(at, lines.join('\n'));
     afterChange();
-    setMessage('已在最后一个可编辑段落后添加参考文献');
+    setMessage('已在正文末尾添加参考文献');
   }
   function restore(block: Block) {
     try {
       book.restore(block);
       afterChange(false, true);
-      setMessage('本段已还原，可撤销');
+      setMessage('已还原，可撤销');
     } catch (e) {
       setProblem(errorText(e));
     }
@@ -949,6 +979,12 @@ function Workspace({
     } catch (e) {
       setProblem(errorText(e));
     }
+  }
+  function scaleWord(step: number) {
+    remember();
+    const effective =
+      wordZoom || Number(scroll.current?.querySelector<HTMLElement>('.word-surface')?.style.zoom) || 1;
+    setWordZoom(Math.min(3, Math.max(0.25, Math.round((effective + step * 0.15) * 100) / 100)));
   }
   function layout() {
     if (preview) {
@@ -1208,12 +1244,15 @@ function Workspace({
               <>
                 <button
                   className={'add-paragraph' + (composition ? ' pending-text' : '')}
-                  aria-label={composition ? '续写新段落' : '新增段落'}
-                  title={composition ? '继续未完成的新段落' : '先写草稿，确认后插入正文'}
+                  aria-label={composition ? '继续草稿' : '打草稿'}
+                  title={composition ? '继续未完成的草稿' : '先写草稿，确认后插入正文'}
+                  onPointerDown={() => {
+                    pointerCaret.current = caretPosition();
+                  }}
                   onClick={() => startInsertion()}
                 >
                   <Plus />
-                  <span>{composition ? '续写新段' : '打草稿'}</span>
+                  <span>{composition ? '继续草稿' : '打草稿'}</span>
                 </button>
                 {drafts.items.length > 0 && (
                   <button
@@ -1228,26 +1267,22 @@ function Workspace({
                   </button>
                 )}
                 <button
-                  className="read-settings"
+                  className={isWord ? 'word-scale' : 'read-settings'}
                   title="阅读设置"
                   aria-label="阅读设置"
                   onClick={() => setModal('preferences')}
                 >
-                  Aa
+                  {isWord ? (wordZoom ? Math.round(wordZoom * 100) + '%' : '缩放') : 'Aa'}
                 </button>
                 <i />
-                <button
-                  className="not-mobile"
-                  disabled={!current || !!selection?.passage}
-                  onClick={annotate}
-                >
+                <button className="not-mobile" disabled={!current} onClick={annotate}>
                   <Highlighter />
                   笔记
                 </button>
                 <button
                   className="not-mobile"
                   title="单独编辑选文 (F2)"
-                  disabled={!current || !!current.readonly || !!selection?.passage}
+                  disabled={!current || !!current.readonly}
                   onClick={() => edit()}
                 >
                   <PencilLine />
@@ -1257,7 +1292,7 @@ function Workspace({
                   className="not-mobile"
                   aria-label="专注写作"
                   title="专注写作 (Shift+F2)"
-                  disabled={!current || !!current.readonly || !!selection?.passage}
+                  disabled={!current || !!current.readonly}
                   onClick={() => edit(true)}
                 >
                   <Maximize2 />
@@ -1280,11 +1315,14 @@ function Workspace({
           <Original data={preview} tex={!isWord} />
         ) : (
           <div
-            className="reading"
+            className={isWord ? 'reading word-reading' : 'reading'}
             ref={scroll}
             style={{ '--size': size + 'px', '--leading': spacing } as CSSProperties}
           >
             <Reader
+              word={book.file.wordLayout}
+              version={version}
+              zoom={wordZoom}
               blocks={book.blocks}
               editing={editing}
               fresh={fresh && version === 0}
@@ -1323,8 +1361,7 @@ function Workspace({
           <span>
             {preview
               ? '只读预览'
-              : selection?.passage ||
-                  (selection && selection.original.length !== selection.block.text.length)
+              : selection
                 ? '已选 ' + displayText(selection).length + ' 字'
                 : '点击正文输入，划选文字问 AI'}
           </span>
@@ -1396,11 +1433,7 @@ function Workspace({
         )}
         {tab === 'notes' && (
           <section className="notes">
-            <button
-              className="outline-btn"
-              disabled={!selection || !!selection.passage}
-              onClick={annotate}
-            >
+            <button className="outline-btn" disabled={!selection} onClick={annotate}>
               <Plus />
               为选文添加笔记
             </button>
@@ -1520,8 +1553,11 @@ function Workspace({
       {modal === 'insert' && (
         <AddText
           block={book.get(insertAt)}
+          offset={insertOffset.current}
           value={composition?.value ?? ''}
-          change={(value) => setComposition(value ? { id: insertAt, value } : undefined)}
+          change={(value) =>
+            setComposition(value ? { id: insertAt, value, offset: insertOffset.current } : undefined)
+          }
           close={() => setModal(null)}
           insert={insertText}
           status={status}
@@ -1591,45 +1627,88 @@ function Workspace({
       {modal === 'preferences' && (
         <Dialog title="阅读设置" close={() => setModal(null)}>
           <div className="edit-body">
-            <div className="setting">
-              正文字号
-              <button
-                title="调小"
-                disabled={size <= 14}
-                onClick={() => {
-                  remember();
-                  setSize(size - 1);
-                }}
-              >
-                <Minus />
-              </button>
-              {size}
-              <button
-                title="调大"
-                disabled={size >= 26}
-                onClick={() => {
-                  remember();
-                  setSize(size + 1);
-                }}
-              >
-                <Plus />
-              </button>
-            </div>
-            <label className="setting">
-              行距
-              <input
-                type="range"
-                min="1.4"
-                max="2.5"
-                step=".05"
-                value={spacing}
-                onChange={(e) => {
-                  remember();
-                  setSpacing(Number(e.target.value));
-                }}
-              />
-            </label>
-            <p className="hint">仅调整屏幕上的阅读效果，保留原文件排版。</p>
+            {isWord ? (
+              <>
+                <div className="setting">
+                  页面缩放
+                  <button title="调小" onClick={() => scaleWord(-1)}>
+                    <Minus />
+                  </button>
+                  <span>{wordZoom ? Math.round(wordZoom * 100) + '%' : '适应宽度'}</span>
+                  <button title="调大" onClick={() => scaleWord(1)}>
+                    <Plus />
+                  </button>
+                </div>
+                <div className="setting">
+                  <button
+                    aria-pressed={wordZoom === 0}
+                    onClick={() => {
+                      remember();
+                      setWordZoom(0);
+                    }}
+                  >
+                    适应宽度
+                  </button>
+                  {[1, 1.25, 1.5].map((z) => (
+                    <button
+                      key={z}
+                      aria-pressed={z === wordZoom}
+                      onClick={() => {
+                        remember();
+                        setWordZoom(z);
+                      }}
+                    >
+                      {Math.round(z * 100)}%
+                    </button>
+                  ))}
+                </div>
+                <p className="hint">
+                  缩放整页会保留原稿字号和行距。设备缺少原字体时会使用替代字体，分页可能有差异。
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="setting">
+                  正文字号
+                  <button
+                    title="调小"
+                    disabled={size <= 14}
+                    onClick={() => {
+                      remember();
+                      setSize(size - 1);
+                    }}
+                  >
+                    <Minus />
+                  </button>
+                  {size}
+                  <button
+                    title="调大"
+                    disabled={size >= 26}
+                    onClick={() => {
+                      remember();
+                      setSize(size + 1);
+                    }}
+                  >
+                    <Plus />
+                  </button>
+                </div>
+                <label className="setting">
+                  行距
+                  <input
+                    type="range"
+                    min="1.4"
+                    max="2.5"
+                    step=".05"
+                    value={spacing}
+                    onChange={(e) => {
+                      remember();
+                      setSpacing(Number(e.target.value));
+                    }}
+                  />
+                </label>
+                <p className="hint">仅调整屏幕上的阅读效果，保留原文件排版。</p>
+              </>
+            )}
           </div>
         </Dialog>
       )}

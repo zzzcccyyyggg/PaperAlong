@@ -418,19 +418,18 @@ function Conversation({
                 <Check />
                 应用修改
               </button>
-              {!target.passage && (
-                <button
-                  className="outline-btn"
-                  disabled={!!notice || busy || proposal === target.original}
-                  title="带入专注写作，正文保持原样"
-                  onClick={() => {
-                    if (isExample && !active) draft.update({});
-                    onDraft(proposal);
-                  }}
-                >
-                  带入写作
-                </button>
-              )}
+
+              <button
+                className="outline-btn"
+                disabled={!!notice || busy || proposal === target.original}
+                title="带入专注写作，正文保持原样"
+                onClick={() => {
+                  if (isExample && !active) draft.update({});
+                  onDraft(proposal);
+                }}
+              >
+                带入写作
+              </button>
               <button
                 className="keep-source"
                 disabled={busy}

@@ -285,7 +285,7 @@ export function Home({
                     <BookOpen />
                     {user ? '项目空间' : account.enabled ? '跨设备写作' : '本机写作'}
                   </div>
-                  <h2>从第一段开始</h2>
+                  <h2>开始写作</h2>
                   <p>
                     {account.enabled && !user
                       ? '登录后在手机和电脑上接着写。也可以直接打开本机的 Word 或 LaTeX 文稿。'

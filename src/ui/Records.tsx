@@ -141,7 +141,7 @@ export function Records({
           </button>
         )}
         <button aria-pressed={which === 'changes'} onClick={() => setWhich('changes')}>
-          已改段落 {total}
+          修改记录 {total}
         </button>
       </div>
       {writing ? (
@@ -152,7 +152,9 @@ export function Records({
               : '没有暂存的写作草稿。'}
           </p>
           {drafts.map(({ target: t, value }, i) => {
-            const live = book.get(t.block.id) === t.block;
+            const live = t.passage
+              ? currentPassage(book.blocks, t.passage)
+              : book.get(t.block.id) === t.block;
             return (
               <section className="record-card" key={i}>
                 <div className="record-meta">
@@ -222,12 +224,12 @@ export function Records({
         <>
           <p className="hint">
             {removed.length
-              ? '撤销可以一起恢复本次合并或删除的内容。还原单段只会替换该段的文字。'
-              : '与打开时的原稿比较。还原某段不会影响其他段落。'}
+              ? '撤销可以一起恢复本次合并或删除的内容。还原只替换对应的文字。'
+              : '与打开时的原稿比较。可以逐处查看和还原。'}
           </p>
           {removed.map((block) => (
             <section className="record-card" key={block.id}>
-              <div className="record-meta">原段已合并或删除</div>
+              <div className="record-meta">原文已合并或删除</div>
               <p className="record-summary">{displayText(targetFor(block))}</p>
             </section>
           ))}
@@ -240,7 +242,7 @@ export function Records({
                 </button>
                 <button onClick={() => restore(after)}>
                   <RotateCcw />
-                  {before ? '还原本段' : '移除新增段落'}
+                  {before ? '还原' : '移除新增内容'}
                 </button>
               </div>
               <Comparison

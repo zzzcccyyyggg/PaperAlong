@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 
 export async function checkAssistantFlow({ load, button, requests, capture }) {
   const count = requests.length;
@@ -26,7 +27,7 @@ export async function checkAssistantFlow({ load, button, requests, capture }) {
 
   const other = page.locator('article .line').nth(3);
   const initial = await other.innerText();
-  await other.click();
+  await selectLine(other);
   await click('精简');
   await click('发送');
   await page.locator('.turn').nth(1).waitFor();

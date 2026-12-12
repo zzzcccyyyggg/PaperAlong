@@ -1,5 +1,6 @@
 // Two isolated cookie jars talking to an ephemeral server, no external accounts.
 import { strict as assert } from 'node:assert';
+import { selectLine } from './selection.mjs';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -88,9 +89,9 @@ try {
   await click(desktop, '新建论文');
   await desktop.getByLabel('论文标题').fill(name);
   await click(desktop, '开始写作');
-  await click(desktop, '新增段落');
+  await click(desktop, '打草稿');
   const draft = '记录街道树冠覆盖率。\n比较夏季两组步行路线。';
-  await fillAndWait(desktop, '新段落正文', draft);
+  await fillAndWait(desktop, '草稿内容', draft);
   await click(desktop, '收起');
   console.log('✓ created a cloud Word project and saved unfinished paragraphs');
 
@@ -103,16 +104,16 @@ try {
   await click(phone, '清空搜索');
   await click(phone, '有草稿');
   await phone.locator('.home-feature-actions button').filter({ hasText: '续写草稿' }).click();
-  assert.equal(await phone.getByLabel('新段落正文').inputValue(), draft);
+  assert.equal(await phone.getByLabel('草稿内容').inputValue(), draft);
   await capture(phone, 'phone-add');
   await click(phone, '添加到正文');
   await saved(phone);
-  assert.equal(await phone.locator('.paper .line').count(), 4);
+  assert.equal(await phone.locator('.paper .line').count(), 3);
   await click(phone, '撤销');
   assert.equal(await phone.locator('.paper .line').count(), 2);
   await click(phone, '重做');
   const second = phone.locator('.paper .line').last();
-  await second.click();
+  await selectLine(second);
   await click(phone, '编辑');
   await fillAndWait(phone, '修改文字', '比较夏季两组步行路线的热舒适度。');
   await phone.reload();
@@ -130,8 +131,8 @@ try {
   await click(phone, '关闭');
   console.log('✓ phone resumed paragraphs, autosaved an active draft and created a checkpoint');
 
-  await click(desktop, '续写新段落');
-  await desktop.getByLabel('新段落正文').fill('桌面保留的不同版本。');
+  await click(desktop, '继续草稿');
+  await desktop.getByLabel('草稿内容').fill('桌面保留的不同版本。');
   await click(desktop, '添加到正文');
   await desktop.locator('.sync-warning').waitFor();
   await click(desktop, '我的项目');
@@ -171,7 +172,7 @@ try {
   await click(desktop, '保存到云端');
   await click(desktop, '确认保存');
   await desktop.locator('.projects').waitFor({ state: 'detached' });
-  await desktop.locator('.paper .line').nth(4).click();
+  await selectLine(desktop.locator('.paper .line').nth(4));
   await click(desktop, '编辑');
   await desktop.locator('.inline-edit').waitFor();
   await fillAndWait(desktop, '修改文字', '本段用于检查增量保存。');

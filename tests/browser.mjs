@@ -1,3 +1,4 @@
+import { checkAppearance } from './appearance.mjs';
 import { checkDirect } from './direct.mjs';
 import { checkSourceLookup } from './source-lookup.mjs';
 import { checkMobileInput } from './mobile-input.mjs';
@@ -6,6 +7,7 @@ import { checkAssistantFlow } from './assistant-flow.mjs';
 import { checkLibrary } from './library.mjs';
 import { checkWriting } from './writing.mjs';
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -143,7 +145,7 @@ try {
   await desk.locator('.inline-edit').waitFor({ state: 'detached' });
   assert.match(await desk.locator('article .line').nth(3).textContent(), /^本次研究选取 12/);
   await button(desk, '记录').click();
-  await desk.locator('.record-card').getByText('还原本段').click();
+  await desk.locator('.record-card').getByText('还原').click();
   assert.match(await desk.locator('article .line').nth(3).textContent(), /^本研究选取 12/);
   await button(desk, '撤销').click();
   assert.equal(await desk.locator('.records .record-card').count(), 1);
@@ -209,22 +211,29 @@ try {
   await phone.locator('.tab-row').getByText(/笔记/).tap();
   await phone.locator('.note button').first().tap();
   assert.match(await phone.locator('.highlight').first().textContent(), /报告/);
+  // Word zoom changes page geometry without altering the author's font size.
+  const wordPage = phone.locator('.word-sheet').first();
+  const fontSize = () =>
+    phone
+      .locator('.manuscript .prose')
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const wordSize = await fontSize();
+  const pageWidth = (await wordPage.boundingBox()).width;
   await button(phone, '阅读设置').tap();
   await phone.getByTitle('调大').tap();
   await button(phone, '关闭').tap();
-  assert.equal(
-    await phone
-      .locator('.prose')
-      .first()
-      .evaluate((e) => getComputedStyle(e).fontSize),
-    '18px',
+  await phone.waitForFunction(
+    (width) => document.querySelector('.word-sheet').getBoundingClientRect().width > width,
+    pageWidth,
   );
+  assert.equal(await fontSize(), wordSize);
   await button(phone, '展开目录').tap();
   await phone
     .locator('.sections')
     .getByText(/结果与分析/)
     .tap();
-  await phone.locator('td').first().tap();
+  await selectLine(phone.locator('td .line').first());
   await button(phone, '编辑').tap();
   await phone.getByLabel('修改文字').fill('树冠覆盖比例');
   await button(phone, '应用修改').tap();
@@ -254,10 +263,10 @@ try {
   await resume.locator('.tab-row').getByText(/笔记/).click();
   await resume.locator('.note').getByText('确认相关性').waitFor();
   await button(resume, '记录').click();
-  await button(resume, '已改段落 2').click();
+  await button(resume, '修改记录 2').click();
   await resume.locator('.toast').waitFor({ state: 'hidden' });
   await capture(resume, 'changes');
-  await resume.locator('.records .record-card').last().getByText('还原本段').click();
+  await resume.locator('.records .record-card').last().getByText('还原').click();
   assert.equal(await resume.locator('td').first().textContent(), '树冠覆盖率');
   assert.match(await resume.locator('article .line').nth(4).textContent(), /报告/);
   await button(resume, '撤销').click();
@@ -281,7 +290,12 @@ try {
     .setInputFiles({ name: 'review.tex', mimeType: 'text/plain', buffer: Buffer.from(src) });
   await phone.getByText('review.tex').waitFor();
   await phone.locator('.paper .katex').first().waitFor();
-  await phone.locator('.prose').first().tap();
+  const texSize = await fontSize();
+  await button(phone, '阅读设置').tap();
+  await phone.getByTitle('调大').tap();
+  await button(phone, '关闭').tap();
+  assert.ok((await fontSize()) > texSize);
+  await selectLine(phone.locator('.prose').first());
   await button(phone, '编辑').tap();
   await phone.getByLabel('修改文字').fill('结果 ⟦2⟧。');
   assert.ok(await button(phone, '应用修改').isDisabled());
@@ -322,7 +336,7 @@ try {
   await ai.getByLabel('助手模式').selectOption('revise');
   await send('调整');
   assert.ok(!JSON.stringify(requests[1]).includes('12 条城市街道'));
-  await ai.locator('article .line').nth(3).click();
+  await selectLine(ai.locator('article .line').nth(3));
   assert.equal(await ai.locator('.turn').count(), 2);
   await ai.getByLabel('给 AI 的要求').fill('这是另一段的草稿');
   await button(ai, '记录').click();
@@ -340,7 +354,7 @@ try {
   await button(ai, '应用修改').click();
   assert.equal(await ai.locator('article .line').nth(4).textContent(), '树荫与热舒适度相关。');
   assert.equal(await ai.locator('.turn').count(), 3);
-  await ai.locator('article .line').nth(3).click();
+  await selectLine(ai.locator('article .line').nth(3));
   assert.equal(await ai.getByLabel('给 AI 的要求').inputValue(), '这是另一段的草稿');
   await button(ai, '记录').click();
   await capture(ai, 'conversations');
@@ -407,7 +421,7 @@ try {
   assert.match(plain.文献摘录[0].摘录, /correlated/);
   assert.doesNotMatch(JSON.stringify(sourceRequest), /Wind speed|分时段记录|12 条|沿用/);
   assert.equal(await ai.locator('.clip-bar').count(), 0);
-  await ai.locator('article .line').nth(3).click();
+  await selectLine(ai.locator('article .line').nth(3));
   assert.equal(await ai.locator('.turn').count(), 1);
   await capture(ai, 'conversation');
   await send('结合刚才的讨论修改');
@@ -433,6 +447,7 @@ try {
   await checkLibrary({ load, button, capture, requests });
   await checkAssistantFlow({ load, button, requests, capture });
   await checkNavigation({ load, button, requests, capture });
+  await checkAppearance({ load, button, capture });
   await checkDirect({ load, button, download, requests, capture });
   await checkSourceLookup({ load, button, requests, capture });
   await checkMobileInput({ load, button, capture });

@@ -1,0 +1,125 @@
+.reading.word-reading {
+  padding: 19px 14px 36px;
+  background: #e8e9eb;
+  scrollbar-gutter: stable;
+}
+.reading .paper.word-paper {
+  max-width: none;
+  min-height: auto;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  color: black;
+  font:
+    11pt/1.2 'Times New Roman',
+    'Liberation Serif',
+    SimSun,
+    'Songti SC',
+    'Noto Serif CJK SC',
+    serif;
+}
+.word-surface {
+  position: relative;
+  margin-inline: auto;
+  isolation: isolate;
+  font-synthesis: weight style;
+  -webkit-font-smoothing: auto;
+}
+.word-pages {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: -1;
+}
+.word-sheet {
+  position: absolute;
+  background: white;
+  color: #555;
+  box-shadow:
+    0 1px 3px #0002,
+    0 0 0 1px #0002;
+}
+.word-header,
+.word-footer {
+  position: absolute;
+  display: flex;
+  justify-content: space-between;
+  font-size: 9pt;
+  white-space: pre-wrap;
+}
+.word-footer > span:only-child {
+  margin: auto;
+}
+.word-surface .manuscript > div {
+  display: flex;
+  flex-direction: column;
+}
+.word-row {
+  flex: none;
+  display: flow-root;
+}
+.word-paper .word-row .line {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-transform: none;
+  border: none;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: pre-wrap;
+  line-break: auto;
+  min-height: 1lh;
+}
+.word-paper .word-row .highlight {
+  padding: 0;
+  color: inherit;
+}
+.word-paper .word-row .figure img {
+  max-width: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+.word-paper .word-row table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font: inherit;
+}
+.word-paper .word-row table tr td {
+  padding: 0 5.4pt;
+  min-width: 0;
+  background: transparent;
+  vertical-align: top;
+  font: inherit;
+  color: inherit;
+  border: none;
+}
+.word-paper .word-row .table-scroll {
+  overflow: visible;
+}
+.word-paper .word-row .inline-edit {
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+}
+.word-paper .touch-tools,
+.word-paper .selection-tools {
+  font-family: system-ui, sans-serif;
+}
+.word-paper .manuscript {
+  caret-color: #171717;
+}
+.word-reading .word-paper .touch-tools {
+  color: var(--ink);
+}
+@media (max-width: 850px) {
+  .reading.word-reading {
+    padding: 8px 5px calc(108px + max(0px, 100dvh - var(--visual-height, 100dvh)));
+    scrollbar-gutter: auto;
+  }
+}

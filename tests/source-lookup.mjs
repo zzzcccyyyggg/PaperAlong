@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 
 export async function checkSourceLookup({ load, button, requests, capture }) {
   const page = await load();
@@ -97,7 +98,7 @@ export async function checkSourceLookup({ load, button, requests, capture }) {
   await capture(page, 'phone-source');
   await click('返回正文');
   await page.setViewportSize({ width: 320, height: 660 });
-  await page.locator('article .line').filter({ hasText: '这一关联在午后' }).click();
+  await selectLine(page.locator('article .line').filter({ hasText: '这一关联在午后' }));
   await click('快速引用');
   await lookup.waitFor();
   assert.ok(await lookup.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));

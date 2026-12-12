@@ -191,7 +191,7 @@ test('cross-paragraph AI discussions resume the exact span or stay archived if e
   discussions.open(session.selection).update({ proposal: '新甲\n新丙' });
   const bytes = saveSession(session);
   const loaded = await openSession('copy.paperalong', bytes);
-  assert.equal(loaded.selection, undefined);
+  assert.ok(sameTarget(loaded.selection, quote(loaded.book.blocks)));
   assert.equal(projectSummary(loaded).pending, 1);
   assert.equal(loaded.discussions.find(quote(loaded.book.blocks))?.data.proposal, '新甲\n新丙');
   const files = unzipSync(bytes);
@@ -217,4 +217,73 @@ test('cross-paragraph AI discussions resume the exact span or stay archived if e
   assert.equal(target.original, '甲\n乙\n丙');
   assert.ok(target.block.readonly);
   assert.equal(target.passage, undefined);
+});
+
+test('cross-paragraph notes, drafts and selection reopen by exact anchors and retire after an edit', async () => {
+  const session = await open('甲乙\n丙丁\n戊己');
+  const { book, drafts, notes } = session;
+  const target = (blocks: Block[], lastIndex: number) =>
+    quotePassage({
+      first: blocks[0],
+      start: 1,
+      last: blocks[lastIndex],
+      end: 1,
+      blocks: blocks.slice(0, lastIndex + 1),
+    });
+  const one = target(book.blocks, 1),
+    two = target(book.blocks, 2);
+  session.selection = two;
+  notes.push({ id: two.block.id, target: two, quote: two.original, body: '保留批注' });
+  drafts!.save({ target: one, value: '替换一', start: 1, end: 2 });
+  drafts!.save({ target: two, value: '替换二', start: 0, end: 1 });
+  const bytes = saveSession(session);
+  const loaded = await openSession('mobile.paperalong', bytes);
+  const reopened = target(loaded.book.blocks, 2);
+  assert.ok(sameTarget(loaded.notes[0].target, reopened));
+  assert.ok(sameTarget(loaded.selection, reopened));
+  assert.equal(loaded.drafts!.find(reopened)?.value, '替换二');
+  assert.equal(loaded.drafts!.find(target(loaded.book.blocks, 1))?.value, '替换一');
+  const files = unzipSync(bytes);
+  const data = JSON.parse(strFromU8(files['workspace.json']));
+  assert.equal(data.version, 4);
+  assert.deepEqual(data.selection, {
+    archived: false,
+    index: 0,
+    quote: two.original,
+    passage: { start: 1, end: 1, lastIndex: 2 },
+  });
+  for (const patch of [
+    { selection: { ...data.selection, start: 0 } },
+    { selection: { ...data.selection, archived: true } },
+    { notes: [{ ...data.notes[0], anchor: { ...data.selection, quote: '错误' } }] },
+    { drafts: [data.drafts[0], data.drafts[0]] },
+    { version: 3 },
+  ]) {
+    const changed = { ...files, 'workspace.json': strToU8(JSON.stringify({ ...data, ...patch })) };
+    await assert.rejects(openSession('invalid.paperalong', zipSync(changed, { level: 0 })), /工作稿/);
+  }
+  book.replaceRange(book.blocks[1], 0, book.blocks[1], 1, '更新');
+  const stale = await openSession('archived.paperalong', saveSession(session));
+  assert.equal(stale.selection, undefined);
+  assert.equal(stale.notes[0].target.original, two.original);
+  assert.ok(stale.notes[0].target.block.readonly);
+  assert.ok(stale.drafts!.items.every((d) => d.target.block.readonly));
+});
+
+test('pending writing validates an optional cursor in edited text, excluding guard interiors and surrogate pairs', async () => {
+  const session = await open('A$x$B');
+  const first = session.book.blocks[0];
+  session.book.replaceRange(first, 0, first, 0, '🌱新增');
+  session.composition = { index: 0, value: '补充', offset: 8 };
+  const bytes = saveSession(session);
+  const loaded = await openSession('mobile.paperalong', bytes);
+  assert.deepEqual(loaded.composition, session.composition);
+  const files = unzipSync(bytes);
+  const data = JSON.parse(strFromU8(files['workspace.json']));
+  for (const offset of [1, 6, 7, -1, 1.5, 99]) {
+    const composition = { ...session.composition, offset };
+    assert.throws(() => saveSession({ ...session, composition }), /工作稿/);
+    const changed = { ...files, 'workspace.json': strToU8(JSON.stringify({ ...data, composition })) };
+    await assert.rejects(openSession('invalid.paperalong', zipSync(changed, { level: 0 })), /工作稿/);
+  }
 });

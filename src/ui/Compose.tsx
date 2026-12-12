@@ -95,7 +95,7 @@ export function NewPaper({
               value={text}
               onChange={(e) => setText(e.target.value)}
               maxLength={32000}
-              placeholder="可以直接开始，也可以粘贴已有内容。每行生成一段。"
+              placeholder="可以直接开始，也可以粘贴已有内容。"
             />
           </label>
           {user ? (
@@ -125,6 +125,7 @@ export function NewPaper({
 
 export function AddText({
   block,
+  offset,
   value,
   change,
   close,
@@ -132,6 +133,7 @@ export function AddText({
   status,
 }: {
   block: Block;
+  offset?: number;
   value: string;
   change: (value: string) => void;
   close: () => void;
@@ -159,32 +161,27 @@ export function AddText({
     }
   }
   return (
-    <WritingPanel name="新增段落" pad={pad} close={close} apply={() => apply()}>
+    <WritingPanel name="打草稿" pad={pad} close={close} apply={() => apply()}>
       <header className="writer-head">
         <button disabled={pad.inIME} onClick={close}>
           <ArrowLeft />
           收起
         </button>
-        <strong>新增段落</strong>
+        <strong>打草稿</strong>
         <HistoryButtons pad={pad} />
       </header>
       <div className="writer-meta">
         <span>{status || '收起后暂存在本页'}</span>
-        <span className="writer-count">
-          {count} 段 · {Array.from(pad.value).length} 字
-        </span>
+        <span className="writer-count">{Array.from(pad.value).length} 字</span>
       </div>
       <div className="writer-field">
         <p className="writer-surround writer-previous">
-          <b>接在此段后</b>
-          {displayText(targetFor(block)).slice(-110)}
+          <b>插入位置</b>
+          {displayText(targetFor(block, 0, offset)).slice(-90)}
+          <strong>│</strong>
+          {offset != null && displayText(targetFor(block, offset)).slice(0, 40)}
         </p>
-        <textarea
-          {...pad.props}
-          aria-label="新段落正文"
-          placeholder="接着写下去，换行可添加多段…"
-          maxLength={32000}
-        />
+        <textarea {...pad.props} aria-label="草稿内容" placeholder="写下你的想法…" maxLength={32000} />
       </div>
       {error && (
         <div role="alert" className="writer-warning">

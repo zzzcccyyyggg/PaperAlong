@@ -1,7 +1,7 @@
 import { diffChars } from 'diff';
-import type { Block, RunStyle } from './model.ts';
+import type { Block, RunStyle, WordRun, WordFont } from './model.ts';
 
-export const readOnly = '这段含复杂结构，可选文讨论，请在 Word 中调整原件。';
+export const readOnly = '这里含有复杂结构，可选中文字讨论，请在 Word 中调整原件。';
 
 type Patch = { start: number; end: number; text: string; bias: 'left' | 'right' };
 
@@ -54,26 +54,78 @@ export function patches(before: Block, after: Block): Patch[] {
   return changes;
 }
 
-// Match Core's insertion affinity. Keep existing spans around each change,
-// including spans that cross the selection, and coalesce equivalent neighbours.
-export function addStyle(styles: RunStyle[], next: RunStyle) {
+// Keep runs separate even when their only difference is a colour, typeface
+// or character spacing. Never copy the paragraph's own runs into a child.
+const fontKeys: (keyof WordFont)[] = [
+  'font',
+  'eastAsia',
+  'sizePt',
+  'color',
+  'background',
+  'spacingPt',
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'vertical',
+  'caps',
+  'smallCaps',
+];
+
+export function addStyle(styles: WordRun[], next: WordRun) {
   if (next.end <= next.start) return;
   const last = styles.at(-1);
-  if (
-    last?.end === next.start &&
-    last.bold === next.bold &&
-    last.italic === next.italic &&
-    last.vertical === next.vertical &&
-    last.strike === next.strike &&
-    last.underline === next.underline
-  )
-    last.end = next.end;
+  if (last?.end === next.start && fontKeys.every((key) => last[key] === next[key])) last.end = next.end;
   else styles.push(next);
 }
 
-export function editedStyles(before: Block, after: Block) {
-  const source = before.styles!;
-  const result: RunStyle[] = [];
+// Compact emphasis ranges are still used in the reflow and comparison views.
+export function emphasis(runs: WordRun[]) {
+  const styles: RunStyle[] = [];
+  for (const r of runs) {
+    if (!(r.bold || r.italic || r.strike || r.underline || r.vertical)) continue;
+    const span: RunStyle = { start: r.start, end: r.end };
+    if (r.bold) span.bold = true;
+    if (r.italic) span.italic = true;
+    if (r.strike) span.strike = true;
+    if (r.underline) span.underline = true;
+    if (r.vertical) span.vertical = r.vertical;
+    addStyle(styles, span);
+  }
+  return styles.length ? styles : undefined;
+}
+
+function oneRun(style: WordFont, text: string): WordRun[] {
+  if (!text) return [];
+  const font = Object.fromEntries(fontKeys.map((key) => [key, style[key]]));
+  return [{ start: 0, end: text.length, ...font }];
+}
+
+export function continueStyle(block: Block, anchor?: Pick<Block, 'word' | 'alignment' | 'firstLineEm'>) {
+  if (!anchor?.word) return block;
+  const runs = oneRun(anchor.word, block.text);
+  block.word = { ...anchor.word, runs };
+  block.styles = emphasis(runs);
+  block.alignment = anchor.alignment;
+  block.firstLineEm = anchor.firstLineEm;
+  return block;
+}
+
+export function updateStyles(before: Block, after: Block) {
+  const source = before.word?.runs ?? before.styles;
+  if (!source) return;
+  const runs =
+    before.word && source.length <= 1
+      ? oneRun(source[0] ?? before.word, after.text)
+      : editedRuns(before, after, source);
+  if (before.word) after.word = { ...before.word, runs };
+  after.styles = emphasis(runs);
+}
+
+// Match Core's insertion affinity, keeping existing spans around each
+// change, including spans that cross the selection.
+function editedRuns(before: Block, after: Block, source: WordRun[]) {
+  const result: WordRun[] = [];
   let i = 0,
     cursor = 0,
     shift = 0;
@@ -99,5 +151,5 @@ export function editedStyles(before: Block, after: Block) {
     shift += text.length - (end - start);
   }
   preserve(before.text.length);
-  return result.length ? result : undefined;
+  return result;
 }

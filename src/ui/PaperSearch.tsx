@@ -63,7 +63,7 @@ export function PaperSearch({ blocks, version, onPick }: Props) {
       {term && (
         <div className="paper-results">
           <div role="status">
-            {matches.length ? '找到 ' + matches.length + ' 个段落' : '没有匹配的段落'}
+            {matches.length ? '找到 ' + matches.length + ' 处匹配' : '没有找到匹配内容'}
           </div>
           {matches.slice(0, limit).map(({ block, pos, text }) => (
             <button key={block.id} onClick={() => pick({ block, text, pos })}>

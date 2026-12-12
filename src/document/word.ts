@@ -1,11 +1,13 @@
 import {
+  ACCEPTED_RUN_PROPERTIES,
   TreeDocumentStore,
+  authoredProperties,
+  propertyContainer,
   openHeadlessDocument,
   paragraphOffsetIndex,
   paragraphTextOf,
   projectOmmlAtom,
   storyParagraphs,
-  stylesPartOf,
   writeOoxmlPackage,
   readOoxmlPart,
   replaceChildren,
@@ -21,7 +23,8 @@ import {
   resolveContentTypeOf,
 } from '@docx-editor.dev/core/store';
 import { buildStyleCascadeTable, type StyleCascadeTable } from '@docx-editor.dev/core/layout';
-import { projectStyles } from './wordStyles.ts';
+import { projectStyles, defaultBodyStyle } from './wordStyles.ts';
+import { readWordLayout } from './wordLayout.ts';
 import { patches, readOnly } from './wordChanges.ts';
 import { openable, type Block, type DocumentFile, type Guard, type Span } from './model.ts';
 
@@ -177,7 +180,7 @@ function project(
       }
     }
     if (['ins', 'del', 'moveFrom', 'moveTo'].includes(n)) {
-      block.readonly = '正文显示修订后的文字。原有修订已保留，本段仅供讨论。';
+      block.readonly = '正文显示修订后的文字。原有修订已保留，这里仅供讨论。';
       if (span && span.end > span.start) {
         // A nested revision can cover a range already hidden by its parent.
         // Keep each list disjoint so the offset projection counts it once.
@@ -219,11 +222,21 @@ function project(
     } else if (s.node.localName === 'tab') g.label = '　';
     else if (s.node.localName === 'br') g.label = '\n';
     else if (s.node.localName === 'drawing' || s.node.localName === 'pict') {
-      const image = Array.from(descendants(s.node)).find(
-        (n) => n.localName === 'blip' || n.localName === 'imagedata',
-      );
+      const drawing = Array.from(descendants(s.node));
+      const image = drawing.find((n) => n.localName === 'blip' || n.localName === 'imagedata');
       const id = attr(image, image?.localName === 'blip' ? 'embed' : 'id');
-      if (id) g.picture = pictures.get(id);
+      const asset = id && pictures.get(id);
+      if (asset) {
+        // The same image may appear at different sizes. Extents are per
+        // occurrence, in English Metric Units (12,700 per point).
+        const extent = drawing.find((n) => n.localName === 'extent');
+        const width = Number(attr(extent, 'cx')) / 12700;
+        const height = Number(attr(extent, 'cy')) / 12700;
+        g.picture =
+          width > 0 && width <= 1584 && height > 0 && height <= 1584
+            ? { ...asset, widthPt: width, heightPt: height }
+            : asset;
+      }
       g.label = g.picture ? '〔插图〕' : '〔插图 · 查看版式〕';
     } else if (s.node.localName === 'footnoteReference') g.label = '〔脚注〕';
     candidates.push(g);
@@ -253,9 +266,13 @@ function project(
   return block;
 }
 
-function readBody(part: OoxmlPart, protectedDoc: boolean, pkg: OoxmlPackage) {
+function readBody(
+  part: OoxmlPart,
+  protectedDoc: boolean,
+  pkg: OoxmlPackage,
+  cascade: StyleCascadeTable,
+) {
   const pictures = picturesIn(pkg);
-  const cascade = buildStyleCascadeTable(stylesPartOf(pkg)?.root ?? null);
   const body = child(part.root, 'body');
   if (!body) throw new Error('文件缺少 Word 正文。');
   const comments = new Set<string>(),
@@ -368,6 +385,25 @@ export async function createWord(name: string, paragraphs: string[]): Promise<Do
   return file;
 }
 
+// Copy only simple presentation properties into new prose. Never clone
+// sections, list IDs, bookmarks, fields or revision/paragraph mark data.
+const bodyProperties = new Set(['pStyle', 'jc', 'spacing', 'ind', 'contextualSpacing', 'shd', 'bidi']);
+const runProperties = new Set(ACCEPTED_RUN_PROPERTIES);
+function continuation(item: OoxmlNode, anchor: WordBlock) {
+  if (anchor.kind !== 'prose' || item.kind !== 'paragraph') return;
+  const props = propertyContainer(item, 'paragraphProperties', 'pPr');
+  const paragraph = authoredProperties(props, bodyProperties);
+  const sample =
+    !anchor.guards.length && anchor.word?.runs.length === 1
+      ? Array.from(descendants(item)).find((n) => n.kind === 'run')
+      : undefined;
+  const run = sample
+    ? authoredProperties(propertyContainer(sample, 'runProperties', 'rPr'), runProperties)
+    : [];
+  const sameMark = !props || elements(props).every((n) => bodyProperties.has(n.localName));
+  return { paragraph, run, sameMark };
+}
+
 // Create fresh body paragraphs instead of cloning a section break, title style,
 // field or comment from the anchor. The generated XML has no user input.
 // Let the editor allocate native revision IDs for both text and paragraph marks.
@@ -390,9 +426,15 @@ function writeParagraphs(
       '</w:body>',
     { name: '/paperalong-insert.xml', contentType: part.contentType },
   );
-  if (!empty.ok) throw Error('无法创建新段落。');
+  if (!empty.ok) throw Error('无法在此处换行。');
   const children: OoxmlNode[] = [];
-  const inserts: { mark: string; paragraphId: string; text: string; restoreStyle?: string }[] = [];
+  const inserts: {
+    mark: string;
+    paragraphId: string;
+    text: string;
+    restoreStyle?: string;
+    style?: ReturnType<typeof continuation>;
+  }[] = [];
   const positions = new Map(current.map((block, i) => [block.id, i]));
   let blank = false;
   for (const [position, item] of body.children.entries()) {
@@ -408,8 +450,10 @@ function writeParagraphs(
     if (index === undefined) continue;
     // Rejecting a break merges into the paragraph on its right. Preserve
     // custom styles and sections by leaving those original marks alone.
+    if (!current[index + 1] || originals.has(current[index + 1].id)) continue;
     const props = child(item, 'pPr');
-    const styled = props && elements(props).length > 0;
+    const style = continuation(item, originals.get(item.id)!);
+    const styled = !style?.sameMark && props && elements(props).length > 0;
     // At the end, tracking the final mark alone would leave an empty line
     // after rejection. Carry the original paragraph style on the new last
     // mark as a tracked change, keeping the inserted prose in Normal.
@@ -430,17 +474,27 @@ function writeParagraphs(
         mark: styled && !tailStyle && !deleted.has(body.children[position + 1]?.id) ? node.id : previous,
         paragraphId: node.id,
         text: current[j].text,
+        style,
         restoreStyle: last ? tailStyle : undefined,
       });
       previous = node.id;
     }
   }
-  if (inserts.length !== count) throw Error('新增段落的原文位置已变化。');
+  if (inserts.length !== count) throw Error('新增内容的位置已变化。');
   const result = replaceChildren(part, body.id, children);
-  if (!result.ok) throw Error('无法安全写入新段落。');
+  if (!result.ok) throw Error('无法安全写入新增内容。');
   const store = new TreeDocumentStore(withPart(pkg, result.part));
   const written = store.transact((ctx) => {
-    for (const { mark, paragraphId, text, restoreStyle } of inserts) {
+    for (const { mark, paragraphId, text, restoreStyle, style } of inserts) {
+      if (
+        style?.paragraph.length &&
+        !ctx.apply({
+          op: 'setParagraphProperties',
+          paragraphId,
+          properties: style.paragraph,
+        })
+      )
+        return;
       if (revision && restoreStyle && restoreStyle !== 'Normal') {
         for (const val of [restoreStyle, 'Normal']) {
           if (
@@ -460,6 +514,18 @@ function writeParagraphs(
       )
         return;
       if (text && !ctx.apply({ op: 'insertText', paragraphId, offset: 0, text, revision })) return;
+      if (
+        text &&
+        style?.run.length &&
+        !ctx.apply({
+          op: 'setRunProperties',
+          paragraphId,
+          start: 0,
+          end: text.length,
+          properties: style.run,
+        })
+      )
+        return;
     }
     if (revision)
       for (const { id: paragraphId, text } of removed) {
@@ -468,7 +534,7 @@ function writeParagraphs(
         if (!ctx.apply({ op: 'proposeParagraphMerge', paragraphId, revision })) return;
       }
   });
-  if (!written.ok) throw Error('无法写入新段落，请检查正文。');
+  if (!written.ok) throw Error('无法写入新增内容，请检查正文。');
   return store.package;
 }
 
@@ -489,11 +555,18 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         n.localName === 'documentProtection' &&
         !['off', 'false', '0'].includes(attr(n, 'enforcement') ?? ''),
     );
-  const blocks = readBody(part, locked, pkg);
+  const cascade = buildStyleCascadeTable(
+    opened.view.stylesRoot(),
+    opened.view.documentThemeFonts(),
+    opened.view.settingsRoot(),
+  );
+  const blocks = readBody(part, locked, pkg, cascade);
   const originals = new Map(blocks.map((b) => [b.id, b]));
   return {
     format: 'docx',
     name,
+    wordLayout: readWordLayout(pkg, part, blocks, cascade),
+    wordDefault: defaultBodyStyle(cascade),
     blocks,
     export(current, tracked) {
       const modified = current.filter(
@@ -502,7 +575,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
       const present = new Set(current.map((b) => b.id));
       const removed = blocks.filter((b) => !present.has(b.id));
       if (removed.some((b) => b.noMergeBefore || b.guards.length || b.cell || b.readonly || b.noInsert))
-        throw Error('无法安全合并含特殊结构的 Word 段落。');
+        throw Error('此处包含特殊的 Word 结构，无法安全合并。');
       const structural = removed.length || current.length !== blocks.length;
       if (!modified.length && !structural) return bytes;
       const store = new TreeDocumentStore(pkg);
@@ -539,7 +612,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
           }
         });
         if (!result.ok || (!tracked && paragraphTextOf(store.part, block.id) !== block.text)) {
-          throw new Error('无法安全写回这段文字，请撤销这次修改并缩小选区。');
+          throw new Error('无法安全写回所选文字，请撤销这次修改并缩小选区。');
         }
       }
       const output = writeOoxmlPackage(
@@ -561,7 +634,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         if (!saved || saved.length !== original.length || !saved.every((v, i) => v === original[i]))
           throw new Error('文档媒体发生变化，已停止导出。');
       }
-      const check = readBody(reopened.view.part(), locked, reopened.view.currentPackage());
+      const check = readBody(reopened.view.part(), locked, reopened.view.currentPackage(), cascade);
       const deletedText = blocks.flatMap((b) =>
         !present.has(b.id) && tracked ? [b.text] : (b.merged ?? []),
       );

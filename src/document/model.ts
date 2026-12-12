@@ -1,11 +1,11 @@
-import { editedStyles } from './wordChanges.ts';
+import { continueStyle, updateStyles } from './wordChanges.ts';
 
 export type Span = { start: number; end: number };
 export interface Guard extends Span {
   label: string;
   type: 'cite' | 'math' | 'object' | 'command' | 'comment' | 'revision';
   formula?: string;
-  picture?: { mime: string; bytes: Uint8Array };
+  picture?: { mime: string; bytes: Uint8Array; widthPt?: number; heightPt?: number };
 }
 
 export interface RunStyle extends Span {
@@ -16,6 +16,37 @@ export interface RunStyle extends Span {
   vertical?: 'super' | 'sub';
 }
 
+// A resolved Word font describes both scripts in a single native run. Sizes
+// and spacing are in points; text offsets always remain UTF-16 positions.
+export interface WordFont extends Omit<RunStyle, keyof Span> {
+  font?: string;
+  eastAsia?: string;
+  sizePt?: number;
+  color?: string;
+  background?: string;
+  spacingPt?: number;
+  caps?: boolean;
+  smallCaps?: boolean;
+}
+
+export type WordRun = WordFont & Span;
+
+export interface WordParagraph extends WordFont {
+  runs: WordRun[];
+  line?: number;
+  linePt?: number;
+  lineRule?: 'auto' | 'exact' | 'atLeast';
+  beforePt?: number;
+  afterPt?: number;
+  leftPt?: number;
+  rightPt?: number;
+  firstLinePt?: number;
+  leftEm?: number;
+  rightEm?: number;
+  firstLineEm?: number;
+  shading?: string;
+}
+
 export interface Block {
   id: string;
   kind: 'title' | 'heading' | 'subheading' | 'prose' | 'caption' | 'cell' | 'subtitle';
@@ -23,6 +54,7 @@ export interface Block {
   guards: Guard[];
   // Presentation only. Run boundaries never add model offsets or guard tokens.
   styles?: RunStyle[];
+  word?: WordParagraph;
   alignment?: 'left' | 'right' | 'center' | 'justify';
   firstLineEm?: number;
   readonly?: string;
@@ -36,6 +68,8 @@ export interface DocumentFile {
   name: string;
   format: 'docx' | 'tex';
   blocks: Block[];
+  wordLayout?: import('./wordLayout.ts').WordLayout;
+  wordDefault?: Pick<Block, 'word' | 'alignment' | 'firstLineEm'>;
   export(blocks: Block[], tracked: boolean): Uint8Array;
 }
 
@@ -83,11 +117,10 @@ export function checkCandidate(
 ): string | undefined {
   if (target.block.readonly) return target.block.readonly;
   if (!allowBlank && !candidate.trim()) return '请保留正文内容。';
-  if (candidate.length > MAX_SELECTION * 2) return '建议过长，请分段修改。';
+  if (candidate.length > MAX_SELECTION * 2) return '建议过长，请缩小选择范围。';
   if (target.passage) candidate = candidate.replace(/\r?\n/gu, ' ');
-  if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '段落包含无法保存的字符。';
-  if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate))
-    return '请保留段落结构，不要插入换行或制表符。';
+  if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '文字中包含无法保存的字符。';
+  if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate)) return '这里不能插入换行或制表符。';
   if (target.block.latex && /[\\{}$%&_^#~]/u.test(candidate))
     return '请用普通文字修改，保留现有 LaTeX 命令。';
   if (target.block.latex && target.guards.at(-1)?.label.startsWith('%') && !candidate.endsWith('⟧'))
@@ -109,7 +142,7 @@ export function applyCandidate(
   original = block,
   allowBlank = false,
 ): Block {
-  if (target.block !== block) throw new Error('这段原文已经变化。请重新选择，以免覆盖最新内容。');
+  if (target.block !== block) throw new Error('原文已经变化。请重新选择，以免覆盖最新内容。');
   const error = checkCandidate(target, candidate, allowBlank);
   if (error) throw new Error(error);
   const guards = block.guards.filter((g) => g.end <= target.start);
@@ -132,7 +165,7 @@ export function applyCandidate(
   const after = { ...block, text, guards };
   // Base formatting on the same source as DOCX export and private workspace
   // recovery, even after several edits or a replacement of an entire run.
-  if (original.styles) after.styles = editedStyles(original, after);
+  updateStyles(original, after);
   return after;
 }
 
@@ -324,14 +357,16 @@ export class Manuscript {
   canInsertAfter(block: Block) {
     return !block.readonly && !block.cell && !block.noInsert && this.get(block.id) === block;
   }
-  private identify(b: Block) {
+  private identify(b: Block, anchor: Block) {
+    const source = this.original(anchor) ?? anchor;
+    continueStyle(b, source.kind === 'prose' ? source : this.file.wordDefault);
     b.id = 'added-' + ++this.serial;
     return b;
   }
   insertAfter(block: Block, text: string) {
-    if (!this.canInsertAfter(block)) throw Error('请在可编辑的正文段落后添加新段落。');
-    const added = paragraphs(text).map((b) => this.identify(b));
-    if (!added.length) throw Error('请先输入新段落。');
+    if (!this.canInsertAfter(block)) throw Error('请在可编辑的正文中继续写作。');
+    const added = paragraphs(text).map((b) => this.identify(b, block));
+    if (!added.length) throw Error('请先输入内容。');
     return this.push({
       structural: true,
       index: this.indices.get(block.id)! + 1,
@@ -360,7 +395,7 @@ export class Manuscript {
     if (text.length > 32000) throw Error('一次最多可添加 32000 字。');
     const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u);
     const structural = index !== to || lines.length > 1;
-    if (structural && !this.canInsertAfter(first)) throw Error('表格或受保护内容中不能拆分或合并段落。');
+    if (structural && !this.canInsertAfter(first)) throw Error('表格或受保护内容中不能添加或删除换行。');
     for (let i = index + 1; i <= to; i++) {
       const block = this.blocks[i];
       if (!removable(block) || (first.kind !== 'prose' && this.original(block)))
@@ -390,7 +425,7 @@ export class Manuscript {
       return { block: head, offset };
     }
     const tail = lines.slice(1).map((line) => makeParagraph('', line));
-    const added = [head, ...tail.map((line) => this.identify(line))];
+    const added = [head, ...tail.map((line) => this.identify(line, first))];
     const block = added.at(-1)!;
     const offset = block.text.length - (last.text.length - end);
     this.push({
@@ -413,17 +448,17 @@ export class Manuscript {
       if (removed.has(index)) {
         const prior = this.file.blocks[index - 1];
         if (!prior || !this.canInsertAfter(prior) || prior.kind !== 'prose' || !removable(block))
-          throw Error('无法恢复合并的段落。');
+          throw Error('无法恢复合并的文字。');
         continue;
       }
       result.push(block);
       while (items[i]?.index === result.length) {
         if (!this.canInsertAfter(block) || typeof items[i].text !== 'string')
-          throw Error('无法恢复新段落。');
-        result.push(this.identify(makeParagraph('', items[i++].text)));
+          throw Error('无法恢复新增内容。');
+        result.push(this.identify(makeParagraph('', items[i++].text), block));
       }
     }
-    if (i !== items.length) throw Error('新增段落位置无效。');
+    if (i !== items.length) throw Error('新增内容的位置无效。');
     this.blocks.length = 0;
     for (const b of result) this.blocks.push(b);
     this.reindex();
@@ -445,7 +480,7 @@ export class Manuscript {
   }
   restore(block: Block) {
     const index = this.indices.get(block.id);
-    if (index == null || this.blocks[index] !== block) throw Error('本段已变化，请重新查看改动。');
+    if (index == null || this.blocks[index] !== block) throw Error('原文已变化，请重新查看改动。');
     const original = this.original(block);
     if (!original)
       return this.push({

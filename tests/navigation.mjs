@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 
 // Work with two proposals for the same selection, no API traffic. Resolving
 // a resume entry must select the correct room as well as the target text.
@@ -7,7 +8,7 @@ export async function checkNavigation({ load, button, capture, requests }) {
   const click = (name) => button(page, name).click();
   const before = requests.length;
   const line = page.locator('.paper .line').nth(3);
-  await line.click();
+  await selectLine(line);
   const original = await line.innerText();
   async function propose(value) {
     await click('手写建议');

@@ -1,5 +1,6 @@
 // Test the file: distribution with no web server or network connection.
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { pdfFixture } from './pdf-fixture.mjs';
@@ -51,7 +52,7 @@ try {
     .locator('#open-file')
     .setInputFiles({ name: '文稿.tex', mimeType: 'text/plain', buffer: Buffer.from('结论 $x$。') });
   await page.getByText('文稿.tex').waitFor();
-  await page.locator('.prose').first().tap();
+  await selectLine(page.locator('.prose').first());
   await button('编辑').tap();
   assert.equal(await page.getByLabel('修改文字').inputValue(), '结论 ⟦1⟧。');
   assert.ok(

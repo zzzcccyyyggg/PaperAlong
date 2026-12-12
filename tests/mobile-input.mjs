@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 
 export async function checkMobileInput({ load, button, capture }) {
   const phone = await load(true);
   const tap = (name) => button(phone, name).tap();
-  const field = phone.getByLabel('新段落正文');
+  const field = phone.getByLabel('草稿内容');
   const caret = () => field.evaluate((el) => el.selectionStart);
-  await tap('新增段落');
+  await tap('打草稿');
   const sample = '街道样本。';
   await field.fill(sample);
   await field.evaluate((el) => el.setSelectionRange(0, 2));
@@ -36,7 +37,7 @@ export async function checkMobileInput({ load, button, capture }) {
   const long = '沿街树荫为行人提供了遮蔽。\n'.repeat(80) + '进一步比较树冠覆盖率与热舒适度。';
   await field.fill(long);
   await tap('收起');
-  await tap('续写新段落');
+  await tap('继续草稿');
   assert.equal(await field.inputValue(), long);
   assert.equal(await caret(), long.length);
   await phone.setViewportSize({ width: 320, height: 345 });
@@ -77,7 +78,7 @@ export async function checkMobileInput({ load, button, capture }) {
     buffer: Buffer.from('比值 $a/b$。\n'),
   });
   await phone.getByText('caret.tex').waitFor();
-  await phone.locator('.prose').first().tap();
+  await selectLine(phone.locator('.prose').first());
   await tap('编辑');
   const edit = phone.getByLabel('修改文字');
   const at = (await edit.inputValue()).indexOf('⟦1⟧');

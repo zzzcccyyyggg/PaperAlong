@@ -1,6 +1,7 @@
 // One actual PaperAlong server, an isolated identity and model service, two
 // devices and a second login sharing the first device's cookie jar.
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -168,16 +169,16 @@ try {
   assert.equal(calls().length, 0);
   console.log('✓ platform login, branding and desktop-to-phone project sync without a model call');
 
-  await desk.locator('.paper .line').last().click();
+  await selectLine(desk.locator('.paper .line').last());
   await desk.getByText('fixture-model', { exact: true }).waitFor();
   await desk.getByLabel('助手模式').selectOption('discuss');
   const input = desk.getByLabel('给 AI 的要求');
-  const paper = await desk.locator('article').innerText();
+  const paper = await desk.locator('.manuscript').innerText();
   host.status['/v1/complete'] = 402;
   await input.fill('这组观察还需要控制哪些变量？');
   await click(desk, '发送');
   await desk.getByText(/余额不足/).waitFor();
-  assert.equal(await desk.locator('article').innerText(), paper);
+  assert.equal(await desk.locator('.manuscript').innerText(), paper);
   assert.equal(calls().length, 1);
   assert.equal(calls()[0].body.subject, host.users.alice.subject);
   delete host.status['/v1/complete'];
@@ -199,7 +200,7 @@ try {
   });
   await desk.evaluate(() => window.dispatchEvent(new Event('focus')));
   await desk.getByText(/工作台已更新/).waitFor();
-  assert.equal(await desk.locator('article').innerText(), paper);
+  assert.equal(await desk.locator('.manuscript').innerText(), paper);
   await click(desk, '稍后刷新');
   await desk.unroute('**/api/account');
   // Simulate revocation during a save. The failed draft must still be editable

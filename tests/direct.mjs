@@ -37,7 +37,13 @@ export async function checkDirect({ load, button, download, requests, capture })
   const following = await body.nth(4).textContent();
   const lines = await body.count();
   assert.equal(await button(p, '直写').count(), 0);
+  // A click clears the example selection and leaves only a caret.
   await line.click();
+  await p.locator('.excerpt').waitFor({ state: 'detached' });
+  assert.equal(await p.locator('.selection-tools').count(), 0);
+  assert.ok(
+    await line.evaluate((el) => getSelection().isCollapsed && el.contains(getSelection().focusNode)),
+  );
   assert.ok(await field.evaluate((el) => el.isContentEditable && el === document.activeElement));
   await p.keyboard.insertText('现场');
   assert.equal((await line.textContent()).replace('现场', ''), original);
@@ -84,8 +90,8 @@ export async function checkDirect({ load, button, download, requests, capture })
   assert.equal(await line.textContent(), '比较不同季节的' + following.slice(4));
   assert.equal(await body.count(), lines - 1);
   await hit('记录');
-  await p.locator('.records .switch button').filter({ hasText: '已改段落' }).click();
-  await p.getByText('原段已合并或删除', { exact: true }).waitFor();
+  await p.locator('.records .switch button').filter({ hasText: '修改记录' }).click();
+  await p.getByText('原文已合并或删除', { exact: true }).waitFor();
   await hit('AI 助手');
   await hit('撤销');
   assert.equal(await line.textContent(), next);
@@ -219,6 +225,10 @@ export async function checkDirect({ load, button, download, requests, capture })
   const mobileLines = m.locator('article .line');
   const para = mobileLines.nth(3);
   await para.tap();
+  await m.locator('.touch-tools').waitFor({ state: 'detached' });
+  assert.ok(
+    await para.evaluate((el) => getSelection().isCollapsed && el.contains(getSelection().focusNode)),
+  );
   // Exercise a real Chromium IME session. Interim phonetic input must not
   // survive on its own in the manuscript or in the undo history.
   const cdp = await m.context().newCDPSession(m);
@@ -238,6 +248,21 @@ export async function checkDirect({ load, button, download, requests, capture })
   await m.keyboard.insertText('补充说明。');
   assert.equal(await mobileLines.nth(4).textContent(), '补充说明。');
   assert.equal(requests.length, count + 3);
+
+  // The same cross-paragraph selection can be discussed on a phone.
+  await selectText(para, 4, 2, 1);
+  await tap('选文助手');
+  const mobileQuote = revision.slice(4) + '\n补充';
+  assert.equal(await card.locator('blockquote').textContent(), mobileQuote);
+  await tap('提问');
+  await m.getByLabel('选文要求').fill('讨论证据');
+  await tap('发送选文');
+  await card.getByText('这项研究只能说明相关性。').waitFor();
+  assert.equal(JSON.parse(requests.at(-1).messages.at(-1).content).选文, mobileQuote);
+  await tap('关闭选文助手');
+  assert.equal(await para.textContent(), revision);
+  assert.equal(await mobileLines.nth(4).textContent(), '补充说明。');
+  assert.equal(requests.length, count + 4);
   await m.locator('#open-file').setInputFiles({
     name: '理论.tex',
     mimeType: 'text/plain',

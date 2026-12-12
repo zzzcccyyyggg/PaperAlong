@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { selectLine } from './selection.mjs';
 import { strFromU8, unzipSync } from 'fflate';
 
 // Test layout viewport resizing (Android) and a keyboard which pans the
@@ -85,12 +86,12 @@ export async function checkWriting({ load, button, download, capture, requests }
   await visibleArea(p, 844);
   await area.fill(text);
   await area.evaluate((el) => el.setSelectionRange(7, 10));
-  await tap('下一段');
+  await tap('下一处');
   const second = await area.inputValue();
   assert.notEqual(second, text);
   await area.fill('另一段，未写完。\n');
   assert.ok(await button(p, '应用修改').isDisabled());
-  await tap('上一段');
+  await tap('上一处');
   assert.equal(await area.inputValue(), text);
   assert.deepEqual(await area.evaluate((el) => [el.selectionStart, el.selectionEnd]), [7, 10]);
   await tap('收起');
@@ -166,15 +167,13 @@ export async function checkWriting({ load, button, download, capture, requests }
     visualViewport.dispatchEvent(new Event('resize'));
   });
   await p.setViewportSize({ width: 320, height: 640 });
-  await p
-    .locator('#open-file')
-    .setInputFiles({
-      name: 'guards.tex',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('讨论 $x$ 的值，参见 \\cite{ref}。\n结果表明二者存在相关性。\n'),
-    });
+  await p.locator('#open-file').setInputFiles({
+    name: 'guards.tex',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('讨论 $x$ 的值，参见 \\cite{ref}。\n结果表明二者存在相关性。\n'),
+  });
   await p.getByText('guards.tex').waitFor();
-  await p.locator('.prose').first().tap();
+  await selectLine(p.locator('.prose').first());
   await tap('编辑');
   await area.fill('讨论 ⟦1⟧ 的值，参见 。');
   assert.equal(await button(p, '应用修改').isDisabled(), true);
