@@ -65,7 +65,7 @@ import {
 import { Reader, Original } from './ui/Reader';
 import { flushSync } from 'react-dom';
 import { textRange, passageAt, type Editing, type Caret } from './ui/body';
-import { currentPassage } from './document/passage';
+import { currentPassage, replaceSelection } from './document/passage';
 import { QuickAssistant, type QuickAction } from './ui/SelectionTools';
 import { SourceLookup } from './ui/SourceLookup';
 import { Library } from './ui/Library';
@@ -803,16 +803,9 @@ function Workspace({
     } else if (kept)
       setMessage(queue ? '已保留草稿，自动同步到项目' : '草稿已暂存，导出私人工作稿可保留');
   }
-  function replaceSelected(target: Target, text: string) {
-    const p = target.passage;
-    if (!p) return book.apply(target, text);
-    if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
-    if (target.block.readonly) throw Error(target.block.readonly);
-    return book.replaceRange(p.first, p.start, p.last, p.end, text).block;
-  }
   function commitWriting(text: string, next?: Target) {
     if (!selection) return;
-    replaceSelected(selection, text);
+    replaceSelection(book, selection, text);
     drafts.remove(selection);
     afterChange(false, false, next);
     if (!next) setMessage('修改已应用，可撤销');
@@ -849,11 +842,7 @@ function Workspace({
     }
     const target = next ?? edit.after;
     setSelection(
-      stay || !target.block.text.trim()
-        ? undefined
-        : target.start === target.end
-          ? targetFor(target.block)
-          : target,
+      stay || !target.block.text.trim() || target.start === target.end ? undefined : target,
     );
     setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
@@ -863,8 +852,8 @@ function Workspace({
   function apply(text: string, accepted = false) {
     if (!selection) return;
     try {
-      replaceSelected(selection, text);
-      if (accepted && selection.passage)
+      replaceSelection(book, selection, text);
+      if (accepted && book.lastEdit?.structural)
         discussions.find(selection)?.update({ proposal: '', problem: '' });
       if (queue && inlineEditing) drafts.remove(selection);
       afterChange(accepted);

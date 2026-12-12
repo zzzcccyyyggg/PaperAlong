@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createDocument } from '../src/document/create.ts';
-import { quotePassage } from '../src/document/passage.ts';
+import { quotePassage, replaceSelection } from '../src/document/passage.ts';
 import {
   checkCandidate,
   Manuscript,
@@ -170,16 +170,60 @@ test('workspace removals validate source text, original indices and structure be
   }
 });
 
-test('multi-paragraph suggestions allow line breaks only with an identical passage snapshot', async () => {
+test('suggestions may change line breaks, with an exact snapshot required for replacement', async () => {
   const { book } = await open('一\n二');
   const [first, last] = book.blocks;
   const passage = { first, last, start: 0, end: 1, blocks: book.blocks.slice() };
   const t = { ...targetFor(first), passage };
-  assert.ok(checkCandidate(targetFor(first), '甲\n乙'));
+  assert.equal(checkCandidate(targetFor(first), '甲\n乙'), undefined);
+  assert.throws(() => book.apply(targetFor(first), '甲\n乙'), /换行/);
   assert.equal(checkCandidate(t, '甲\r\n乙\n丙'), undefined);
   assert.ok(checkCandidate(t, '甲\n \t乙'));
   assert.ok(sameTarget(t, { ...t, block: { ...first } }));
   assert.equal(sameTarget(t, { ...t, passage: { ...passage, blocks: [first, { ...last }] } }), false);
+});
+
+test('a replacement can introduce and remove breaks without changing unselected text', async () => {
+  const session = await open('前原文后\n不变');
+  const { book } = session;
+  const pick = targetFor(book.blocks[0], 1, 3);
+  replaceSelection(book, pick, '甲\r\n乙');
+  assert.deepEqual(book.blocks.map(content), ['前甲', '乙后', '不变']);
+  assert.throws(() => replaceSelection(book, pick, '另\n写'), /已变化/);
+  const saved = saveSession(session);
+  const copy = await openSession('result.paperalong', saved);
+  assert.deepEqual(copy.book.blocks.map(content), book.blocks.map(content));
+  const files = unzipSync(saved);
+  const data = JSON.parse(strFromU8(files['workspace.json']));
+  for (const item of [data.edits[0], data.insertions[0]]) {
+    const key = 'after' in item ? 'after' : 'text';
+    const original = item[key];
+    item[key] = '混入\n换行';
+    const changed = { ...files, 'workspace.json': strToU8(JSON.stringify(data)) };
+    await assert.rejects(openSession('invalid.paperalong', zipSync(changed, { level: 0 })));
+    item[key] = original;
+  }
+  const [first, last] = book.blocks;
+  const both = quotePassage({ first, last, start: 1, end: 1, blocks: [first, last] });
+  replaceSelection(book, both, '合写');
+  assert.deepEqual(book.blocks.map(content), ['前合写后', '不变']);
+  book.undo();
+  book.undo();
+  assert.deepEqual(book.blocks.map(content), ['前原文后', '不变']);
+});
+
+test('proposed breaks cannot relocate a field or alter a protected structure', async () => {
+  const { book } = await open('前原文后 $x$');
+  const block = book.blocks[0];
+  for (const b of [
+    block,
+    { ...block, guards: [], noInsert: true },
+    { ...block, kind: 'cell' as const, guards: [], cell: { table: 1, row: 1, col: 1 } },
+  ]) {
+    assert.ok(checkCandidate(targetFor(b, 1, 3), '甲\n乙'));
+  }
+  assert.throws(() => replaceSelection(book, targetFor(block, 1, 3), '甲\n乙'), /受保护/);
+  assert.equal(book.canUndo, false);
 });
 
 test('cross-paragraph AI discussions resume the exact span or stay archived if edited', async () => {

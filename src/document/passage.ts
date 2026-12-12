@@ -1,4 +1,4 @@
-import { targetFor, type Block, type Target } from './model.ts';
+import { checkCandidate, targetFor, type Block, type Manuscript, type Target } from './model.ts';
 
 // A multi-paragraph quote is a snapshot, never a mutable document block.
 // Keep identities as well as offsets so an outstanding AI answer cannot
@@ -8,6 +8,19 @@ export type Passage = { first: Block; start: number; last: Block; end: number; b
 export function currentPassage(blocks: Block[], p: Passage) {
   const i = blocks.indexOf(p.first);
   return i >= 0 && p.blocks.every((b, j) => blocks[i + j] === b);
+}
+
+export function replaceSelection(book: Manuscript, target: Target, text: string) {
+  const issue = checkCandidate(target, text);
+  if (issue) throw Error(issue);
+  const p = target.passage;
+  if (p) {
+    if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
+    return book.replaceRange(p.first, p.start, p.last, p.end, text).block;
+  }
+  if (text.includes('\n'))
+    return book.replaceRange(target.block, target.start, target.block, target.end, text).block;
+  return book.apply(target, text);
 }
 
 export function quotePassage(p: Passage): Target {

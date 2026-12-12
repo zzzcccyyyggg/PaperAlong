@@ -110,7 +110,22 @@ export function displayText(target: Target, text = target.original) {
   return text.replace(tokenPattern, (token, n) => target.guards[Number(n) - 1]?.label ?? token);
 }
 
-export function checkCandidate(
+// A replacement may introduce line breaks even when the original selection
+// contained none. Each resulting block is validated separately on commit.
+export function checkCandidate(target: Target, candidate: string) {
+  if (candidate.length > MAX_SELECTION * 2) return '建议过长，请缩小选择范围。';
+  if (candidate.includes('\n')) {
+    const { block, start } = target;
+    if (block.readonly) return block.readonly;
+    if (block.cell || block.noInsert || block.guards.some((guard) => guard.end > start))
+      return '此处换行会影响表格或受保护内容，请保留原有结构。';
+    candidate = candidate.replace(/\r?\n/gu, ' ');
+  }
+  return checkBlockText(target, candidate);
+}
+
+// Serialized blocks never contain structural line breaks.
+export function checkBlockText(
   target: Target,
   candidate: string,
   allowBlank = false,
@@ -118,7 +133,6 @@ export function checkCandidate(
   if (target.block.readonly) return target.block.readonly;
   if (!allowBlank && !candidate.trim()) return '请保留正文内容。';
   if (candidate.length > MAX_SELECTION * 2) return '建议过长，请缩小选择范围。';
-  if (target.passage) candidate = candidate.replace(/\r?\n/gu, ' ');
   if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '文字中包含无法保存的字符。';
   if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate)) return '这里不能插入换行或制表符。';
   if (target.block.latex && /[\\{}$%&_^#~]/u.test(candidate))
@@ -143,7 +157,7 @@ export function applyCandidate(
   allowBlank = false,
 ): Block {
   if (target.block !== block) throw new Error('原文已经变化。请重新选择，以免覆盖最新内容。');
-  const error = checkCandidate(target, candidate, allowBlank);
+  const error = checkBlockText(target, candidate, allowBlank);
   if (error) throw new Error(error);
   const guards = block.guards.filter((g) => g.end <= target.start);
   let text = block.text.slice(0, target.start);
@@ -200,7 +214,7 @@ export function paragraphs(text: string) {
 
 function makeParagraph(id: string, text: string): Block {
   const block: Block = { id, text, guards: [], kind: 'prose' };
-  const problem = checkCandidate(targetFor(block), text, true);
+  const problem = checkBlockText(targetFor(block), text, true);
   if (problem) throw Error(problem);
   return block;
 }
@@ -409,7 +423,7 @@ export class Manuscript {
     const head =
       changed.text === first.text && (!structural || start === first.text.length) ? first : changed;
     if (head !== first) {
-      const issue = checkCandidate(targetFor(original ?? first), targetFor(head).original, true);
+      const issue = checkBlockText(targetFor(original ?? first), targetFor(head).original, true);
       if (issue) throw Error(issue);
     }
     if (!structural) {

@@ -2,7 +2,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import {
   MAX_FILE,
   Manuscript,
-  checkCandidate,
+  checkBlockText,
   displayText,
   openable,
   sameTarget,
@@ -383,7 +383,7 @@ export function saveSession({
     if (b.text === original.text) return [];
     const before = targetFor(original).original,
       after = targetFor(b).original;
-    if (checkCandidate(targetFor(original), after, true))
+    if (checkBlockText(targetFor(original), after, true))
       throw Error('文字过长或含有无法重新导入的特殊标记，请先导出普通副本。');
     return [{ index, before, after }];
   });

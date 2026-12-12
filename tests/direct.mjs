@@ -173,6 +173,53 @@ export async function checkDirect({ load, button, download, requests, capture })
   assert.equal(await line.textContent(), next);
   assert.equal(await body.nth(4).textContent(), following);
   assert.equal(requests.length, count + 3);
+  // A suggestion may add or remove a paragraph break inside the selection.
+  // Stub only these two replies and compare the entire document after undo.
+  const before = await body.allTextContents();
+  for (const change of [
+    {
+      instruction: '将比较和后续分析分开写',
+      end: 10,
+      followingLines: 0,
+      quote: '夏季树冠覆盖率与',
+      answer: '夏季的树冠覆盖率。\n随后分析',
+      result: ['比较夏季的树冠覆盖率。', '随后分析热舒适度。', following],
+    },
+    {
+      instruction: '合并表述',
+      end: 6,
+      followingLines: 1,
+      quote: next.slice(2) + '\n' + following.slice(0, 6),
+      answer: '不同街道的树冠覆盖率时发现',
+      result: ['比较不同街道的树冠覆盖率时发现' + following.slice(6)],
+    },
+  ]) {
+    await line.click();
+    await selectText(line, 2, change.end, change.followingLines);
+    await hit('润色');
+    assert.equal(await ai.locator('blockquote').textContent(), change.quote);
+    await input.fill(change.instruction);
+    await p.route('**/api/assist', (route) => route.fulfill({ json: { answer: change.answer } }), {
+      times: 1,
+    });
+    const sent = p.waitForRequest('**/api/assist');
+    await hit('发送选文');
+    assert.equal((await sent).postDataJSON().text, change.quote);
+    const accept = button(ai, '采纳');
+    await accept.waitFor();
+    assert.ok(await accept.isEnabled());
+    assert.deepEqual(await body.allTextContents(), before);
+    await accept.click();
+    assert.deepEqual(await body.allTextContents(), [
+      ...before.slice(0, 3),
+      ...change.result,
+      ...before.slice(5),
+    ]);
+    await hit('撤销');
+    assert.deepEqual(await body.allTextContents(), before);
+  }
+  assert.equal(requests.length, count + 3);
+
   const files = unzipSync(await readFile(new URL('../public/canopy.docx', import.meta.url)));
   files['word/document.xml'] = strToU8(
     strFromU8(files['word/document.xml']).replace(

@@ -75,14 +75,13 @@ test('only confirmed selection, prior candidate and up to four turns are forward
   assert.match(modelMessages({ ...input, mode: 'discuss' })[0].content, /仅讨论/);
 });
 
-test('revision instructions respect the selected paragraph breaks, independently of prior turns', () => {
+test('revision instructions allow reorganizing any selection at the author’s request', () => {
   const text = '树荫覆盖率较高。\n行人报告更舒适。';
   const messages = modelMessages({ ...input, text });
-  assert.match(messages[0].content, /段落数量和顺序.*一个换行符/);
-  assert.doesNotMatch(messages[0].content, /保持单个段落/);
+  assert.match(messages[0].content, /可以增加或删除换行/);
   assert.equal(JSON.parse(messages.at(-1)!.content).选文, text);
-  assert.match(modelMessages({ ...input, previous: text })[0].content, /保持单个段落/);
-  assert.doesNotMatch(modelMessages({ ...input, text, mode: 'discuss' })[0].content, /段落数量/);
+  assert.equal(modelMessages({ ...input, previous: text })[0].content, messages[0].content);
+  assert.doesNotMatch(modelMessages({ ...input, text, mode: 'discuss' })[0].content, /增加或删除换行/);
 });
 
 test('bad inputs and cross-site requests are blocked before model access', async (t) => {
