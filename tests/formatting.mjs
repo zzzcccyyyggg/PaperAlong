@@ -109,7 +109,11 @@ export async function checkFormatting({ load, button, download, capture, request
   await phone
     .locator('#open-file')
     .setInputFiles({ name: '手机接续.paperalong', mimeType: 'application/octet-stream', buffer: saved });
-  await phone.locator('.manuscript td').nth(8).waitFor();
+  // The bundled sample already has 16 cells while the workspace loads.
+  // Wait for the actual restored table, not a position shared by both files.
+  const restored = phone.locator('.manuscript td');
+  await restored.nth(1).getByText('样本量', { exact: true }).waitFor();
+  assert.equal(await restored.count(), 9);
   const sample = phone.locator('article .line').nth(2);
   assert.equal(await sample.locator('[data-start="0"]').evaluate((el) => el.style.fontSize), '16pt');
   await select(sample, 0, 5);
