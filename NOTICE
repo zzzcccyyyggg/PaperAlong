@@ -1,0 +1,14 @@
+PaperAlong
+Copyright 2026 PaperAlong contributors
+
+PaperAlong is licensed under the Apache License, Version 2.0.
+
+The reader and review interface use the open-source @docx-editor.dev/core
+by EigenPal for Word documents and KaTeX for math. These packages and other
+third-party materials remain subject to their respective licenses.
+
+Production builds include third-party license texts and notices in
+THIRD_PARTY_NOTICES.txt. The standalone HTML includes the notices in
+the template element with id "third-party-notices".
+
+The example manuscript is fictional and contains simulated data.

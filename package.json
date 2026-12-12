@@ -1,0 +1,42 @@
+{
+  "name": "paperalong",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read, discuss and revise Word and LaTeX papers on desktop and mobile.",
+  "engines": {
+    "node": "^22.22.0 || >=24.15.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "portable": "node scripts/portable.mjs",
+    "start": "node server/start.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@docx-editor.dev/core": "2.44.0",
+    "diff": "9.0.0",
+    "fflate": "0.8.4",
+    "katex": "0.19.1",
+    "lucide-react": "1.91.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "playwright-core": "1.66.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zzzcccyyyggg/PaperAlong.git"
+  }
+}

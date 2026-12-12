@@ -1,0 +1,75 @@
+# PaperAlong · 同砚
+
+[简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
+
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.1.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+
+![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
+
+## Run locally
+
+Use Node.js 22.x from 22.22, or 24.15 and later. Node 24 is recommended.
+
+~~~sh
+git clone https://github.com/zzzcccyyyggg/PaperAlong.git
+cd PaperAlong
+npm ci
+npm run build
+npm start
+~~~
+
+Open [the local workspace](http://127.0.0.1:4173). The server listens on loopback. Set `PORT` to change the port. The example manuscript uses simulated data. The first suggestion is a labeled, predefined example and works without a model.
+
+1. Click a paragraph or select text within it. Choose **编辑** to edit directly or **手写建议** to draft a change and inspect the diff.
+2. In the example, try **逐处选择** to keep only part of the suggestion. **应用修改** applies your choice. Undo and redo work at the manuscript level.
+3. Select **导出副本** to download a copy. For DOCX you can choose a copy with native Word revisions. Private notes are available as a separate text download.
+
+For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
+
+## Read on a phone
+
+<p align="center">
+  <img src="docs/phone.png" width="32%" alt="Mobile reading view">
+  &nbsp;&nbsp;
+  <img src="docs/phone-review.png" width="32%" alt="Mobile suggestion review">
+</p>
+
+Use the outline to jump to a heading, adjust text size with **Aa**, then tap a paragraph. The bottom toolbar lets you edit, take notes or open the assistant. Download or share a copy with supported browsers. Move files between devices yourself. Edits and notes do not sync automatically.
+
+On a phone use a browser that can open local HTML files or host the app behind a private, authenticated HTTPS proxy. The loopback address on your laptop is local to that laptop. Set the proxy's upstream Host to `127.0.0.1:4173`. The included server has no user accounts or billing controls.
+
+## Optional model
+
+Copy `.env.example` to `.env`, fill in the full URL for a Chat Completions endpoint, model identifier and optional API key, then restart. Remote endpoints require HTTPS. Loopback services may use HTTP.
+
+~~~dotenv
+PAPERALONG_CHAT_URL=https://example.invalid/v1/chat/completions
+PAPERALONG_MODEL=your-model-name
+PAPERALONG_API_KEY=
+~~~
+
+Use **讨论** to discuss a passage and **改写** to request a proposal. Refine the proposal in a follow-up, edit it manually, or pick individual changes. Only explicit confirmation updates the manuscript.
+
+- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns to the configured service. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
+- Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
+- Download your edits and notes before refreshing, switching files or closing the page. Only font size and line spacing are stored locally. Changing the selection starts a new conversation. Manuscript downloads exclude the session's private notes and AI discussion. Original comments, revisions and metadata may still be present.
+
+## Scope
+
+The file limit is 20 MB. Edits stay within one paragraph or source line. [EigenPal Core](https://github.com/eigenpal/docx-editor) handles DOCX parsing, layout and targeted edits. Layout preview is read-only. Existing tracked revisions and complex structures can make individual paragraphs read-only. Export reopens the result to check document text, revision consistency and protected objects.
+
+LaTeX support covers simple prose, commands, citations and some inline math. Complex environments may appear only in source view. The app does not compile TeX projects. Keep the original, and verify layout, fields, and revisions in your target editor before submission.
+
+## Development
+
+~~~sh
+npm run dev
+npm test
+npm run build
+npx playwright-core install chromium
+npm run test:browser
+~~~
+
+The browser suite uses a local mock model. Set `CHROMIUM_PATH` to use a local browser executable.
+
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) and the generated `THIRD_PARTY_NOTICES.txt` for third-party licenses.

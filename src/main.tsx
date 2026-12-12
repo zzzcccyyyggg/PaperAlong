@@ -1,0 +1,883 @@
+import { createRoot } from 'react-dom/client';
+import { useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
+import {
+  ArrowDownToLine,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Download,
+  FileText,
+  FolderOpen,
+  Highlighter,
+  List,
+  LockKeyhole,
+  Menu,
+  MessageSquareText,
+  Minus,
+  NotebookPen,
+  PanelLeft,
+  PanelRight,
+  PencilLine,
+  Plus,
+  Redo2,
+  Settings2,
+  Share2,
+  Sparkles,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { Manuscript, displayText, targetFor, openable, type Block, type Target } from './document/model';
+import { readTex } from './document/tex';
+import { Reader, Original } from './ui/Reader';
+import { Assistant, EditDialog } from './ui/Assistant';
+import { Dialog, download } from './ui/shared';
+import './style.css';
+
+type Modal = 'edit' | 'export' | 'settings' | 'preferences' | 'note' | null;
+type Note = { id: string; quote: string; body: string; target: Target };
+const sampleName = '城市绿荫与夏季步行舒适度.docx';
+const isMobile = () => matchMedia('(max-width: 850px)').matches;
+const errorText = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请重试。');
+
+function readPreference(key: string, fallback: number, min: number, max: number) {
+  try {
+    const n = Number(localStorage.getItem('paperalong.' + key));
+    return n >= min && n <= max ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function App() {
+  const [doc, setDoc] = useState<{ book: Manuscript; demo: boolean; key: number }>();
+  const [loading, setLoading] = useState('');
+  const [error, showError] = useState('');
+  const [model, setModel] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const serial = useRef(0);
+  const pending = useRef<() => boolean>(() => false);
+  const discarded = useCallback(() => Boolean(doc?.book.dirty || pending.current()), [doc]);
+  useEffect(() => {
+    function warn(e: BeforeUnloadEvent) {
+      if (discarded()) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [discarded]);
+  async function load(file?: File) {
+    if (discarded() && !confirm('当前文稿有未导出的修改、笔记或草稿。仍要切换吗？')) return;
+    const key = ++serial.current;
+    setLoading(file ? '正在打开论文…' : '正在打开示例稿…');
+    showError('');
+    try {
+      if (file) openable(file.name, file.size);
+      const name = file?.name ?? sampleName;
+      const data = file
+        ? await file.arrayBuffer()
+        : await fetch('/canopy.docx').then((r) => {
+            if (!r.ok) throw Error('示例稿读取失败，请打开本地文稿。');
+            return r.arrayBuffer();
+          });
+      const parser = /\.tex$/i.test(name) ? readTex : (await import('./document/word')).readWord;
+      const book = new Manuscript(parser(name, new Uint8Array(data)));
+      if (key === serial.current) {
+        pending.current = () => false;
+        setDoc({ book, demo: !file, key });
+      }
+    } catch (e) {
+      if (key === serial.current) showError(errorText(e));
+    } finally {
+      if (key === serial.current) setLoading('');
+    }
+  }
+  useEffect(() => {
+    void load();
+    if (location.protocol !== 'file:')
+      void fetch('/api/status')
+        .then((r) => r.json())
+        .then((d) => setModel(d.model || ''))
+        .catch(() => {});
+    const drag = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    };
+    window.addEventListener('dragover', drag);
+    return () => window.removeEventListener('dragover', drag);
+  }, []);
+  return (
+    <main
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f) void load(f);
+      }}
+    >
+      <input
+        type="file"
+        ref={fileInput}
+        id="open-file"
+        hidden
+        accept=".tex,.docx"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void load(f);
+        }}
+      />
+      {doc ? (
+        <Workspace
+          key={doc.key}
+          book={doc.book}
+          demo={doc.demo}
+          model={model}
+          open={() => fileInput.current?.click()}
+          sample={() => void load()}
+          pending={pending}
+        />
+      ) : (
+        <div className="splash">
+          <img src="/mark.svg" width={52} alt="" />
+          PaperAlong
+          {!loading && (
+            <button className="main-btn" onClick={() => fileInput.current?.click()}>
+              打开论文
+            </button>
+          )}
+        </div>
+      )}
+      {loading && (
+        <div className="busy" role="status">
+          <span className="spinner" />
+          {loading}
+        </div>
+      )}
+      {error && (
+        <Dialog title="无法打开文稿" close={() => showError('')}>
+          <div className="edit-body">{error}</div>
+        </Dialog>
+      )}
+    </main>
+  );
+}
+
+function Workspace({
+  book,
+  demo,
+  model,
+  open,
+  sample,
+  pending,
+}: {
+  book: Manuscript;
+  demo: boolean;
+  model: string;
+  open: () => void;
+  sample: () => void;
+  pending: { current: () => boolean };
+}) {
+  const [selection, setSelection] = useState<Target | undefined>(() =>
+    demo ? targetFor(book.blocks[4]) : undefined,
+  );
+  const [version, refresh] = useState(0);
+  const [left, setLeft] = useState(() => innerWidth > 1090);
+  const [right, setRight] = useState(() => !isMobile());
+  const [tab, setTab] = useState<'assistant' | 'notes'>('assistant');
+  const [modal, setModal] = useState<Modal>(null);
+  const [note, setNote] = useState('');
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [preview, setPreview] = useState<Uint8Array>();
+  const [size, setSize] = useState(() => readPreference('size', 17, 14, 26));
+  const [spacing, setSpacing] = useState(() => readPreference('spacing', 1.95, 1.4, 2.5));
+  useEffect(() => {
+    try {
+      localStorage.setItem('paperalong.size', String(size));
+      localStorage.setItem('paperalong.spacing', String(spacing));
+    } catch {
+      /* Storage may be disabled for local files. */
+    }
+  }, [size, spacing]);
+  const [saving, setSaving] = useState(false);
+  const [outline, setOutline] = useState('');
+  const [problem, setProblem] = useState('');
+  const [message, setMessage] = useState('');
+  const scroll = useRef<HTMLDivElement>(null);
+  const readingTop = useRef(0);
+  const assistantPending = useRef(false);
+  const isWord = book.file.format === 'docx';
+  const name = book.file.name;
+  const title = name.replace(/\.[^.]+$/, '');
+  const current = selection?.block;
+  const sampleProposal =
+    demo && !version && current === book.blocks[4] && selection?.original === current?.text;
+  const headings = useMemo(
+    () => book.blocks.filter((b) => ['heading', 'subheading'].includes(b.kind)),
+    [book, version],
+  );
+  const marked = useMemo(() => new Set(notes.map((n) => n.id)), [notes]);
+  const chars = useMemo(
+    () => book.blocks.reduce((n, b) => n + b.text.replace(/\s/gu, '').length, 0),
+    [book, version],
+  );
+
+  useEffect(() => {
+    const resize = () => {
+      setLeft(innerWidth > 1090);
+      setRight(!isMobile());
+    };
+    const desktop = matchMedia('(min-width: 1091px)'),
+      phone = matchMedia('(max-width: 850px)');
+    desktop.addEventListener('change', resize);
+    phone.addEventListener('change', resize);
+    return () => {
+      desktop.removeEventListener('change', resize);
+      phone.removeEventListener('change', resize);
+    };
+  }, []);
+  useEffect(() => {
+    if (!message) return;
+    const id = setTimeout(() => setMessage(''), 2600);
+    return () => clearTimeout(id);
+  }, [message]);
+  useEffect(() => {
+    pending.current = () =>
+      notes.length > 0 || modal === 'note' || modal === 'edit' || assistantPending.current;
+    return () => {
+      pending.current = () => false;
+    };
+  }, [pending, notes, modal]);
+  useEffect(() => {
+    const area = scroll.current;
+    if (!area || preview) return;
+    const list = Array.from(area.querySelectorAll<HTMLElement>('h2[data-block], h3[data-block]'));
+    const update = () => {
+      let id = list[0]?.dataset.block ?? '';
+      const limit = area.getBoundingClientRect().top + 140;
+      for (const node of list) {
+        if (node.getBoundingClientRect().top > limit) break;
+        id = node.dataset.block!;
+      }
+      setOutline(id);
+    };
+    update();
+    area.addEventListener('scroll', update, { passive: true });
+    return () => area.removeEventListener('scroll', update);
+  }, [headings, preview]);
+
+  const select = useCallback(
+    (value?: Target) => {
+      if (
+        value &&
+        value.block === selection?.block &&
+        value.start === selection.start &&
+        value.end === selection.end
+      )
+        return;
+      if (assistantPending.current && !confirm('切换选文将放弃当前未应用的建议或输入，继续吗？')) return;
+      setSelection(value);
+      if (!value) window.getSelection()?.removeAllRanges();
+    },
+    [selection],
+  );
+  const multiple = useCallback(() => {
+    if (!assistantPending.current) setSelection(undefined);
+    setMessage('请在一个段落内划选文字');
+  }, []);
+  function go(id: string, center = false) {
+    setPreview(undefined);
+    if (innerWidth <= 1090) setLeft(false);
+    if (isMobile()) setRight(false);
+    requestAnimationFrame(() => {
+      const node = scroll.current?.querySelector<HTMLElement>('[data-block="' + CSS.escape(id) + '"]');
+      node?.scrollIntoView({ block: center ? 'center' : 'start', behavior: 'instant' });
+      if (!id) scroll.current?.scrollTo(0, 0);
+    });
+  }
+  function locateNote(n: Note) {
+    const b = book.get(n.id);
+    go(b.id, true);
+    if (n.target.block === b) {
+      select(n.target);
+      return;
+    }
+    const source = n.target.block.text.slice(n.target.start, n.target.end);
+    const pos = b.text.indexOf(source);
+    if (pos !== -1 && pos === b.text.lastIndexOf(source)) select(targetFor(b, pos, pos + source.length));
+    else {
+      select(targetFor(b));
+      setMessage('原句有变化，已定位到所在段落');
+    }
+  }
+  function side(target: 'assistant' | 'notes' = 'assistant') {
+    setRight(true);
+    setTab(target);
+    if (innerWidth <= 1090) setLeft(false);
+  }
+  function edit() {
+    if (!selection) {
+      setMessage('请先点选一段正文');
+      return;
+    }
+    if (current?.readonly) {
+      setProblem(current.readonly);
+      return;
+    }
+    setModal('edit');
+  }
+  function annotate() {
+    if (selection) {
+      setNote('');
+      setModal('note');
+    }
+  }
+  function afterChange(block: Block) {
+    setSelection(targetFor(block));
+    setModal(null);
+    refresh((v) => v + 1);
+    window.getSelection()?.removeAllRanges();
+    go(block.id, true);
+  }
+  function apply(text: string) {
+    if (!selection) return;
+    try {
+      const changed = book.apply(selection, text);
+      afterChange(changed);
+      setMessage('修改已应用，可撤销');
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  }
+  function history(undo: boolean) {
+    if (assistantPending.current && !confirm('继续将清除当前建议和输入，仍要操作吗？')) return;
+    const changed = undo ? book.undo() : book.redo();
+    if (changed) {
+      afterChange(changed);
+      setMessage(undo ? '已撤销修改' : '已重做修改');
+    }
+  }
+  function withFile(action: (bytes: Uint8Array) => void, tracked = false) {
+    setSaving(true);
+    setTimeout(() => {
+      try {
+        action(book.export(tracked));
+      } catch (e) {
+        setProblem(errorText(e));
+      } finally {
+        setSaving(false);
+      }
+    }, 40);
+  }
+  function exportCopy(tracked: boolean) {
+    withFile((data) => {
+      download(
+        Uint8Array.from(data).buffer,
+        title + (tracked ? '_修订版' : '_副本') + '.' + book.file.format,
+      );
+      book.markSaved();
+      setModal(null);
+      setMessage('已发起下载，原文件未覆盖');
+    }, tracked);
+  }
+  function layout() {
+    if (preview) {
+      setPreview(undefined);
+      requestAnimationFrame(() => scroll.current?.scrollTo(0, readingTop.current));
+    } else {
+      readingTop.current = scroll.current?.scrollTop ?? 0;
+      withFile(setPreview);
+    }
+  }
+  useEffect(() => {
+    const keydown = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        document.querySelector('dialog[open]') ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      )
+        return;
+      if (e.key === 'Escape') {
+        if (isMobile()) setRight(false);
+        if (innerWidth <= 1090) setLeft(false);
+      }
+      if (!e.ctrlKey && !e.metaKey) return;
+      switch (e.key.toLowerCase()) {
+        case 'z':
+          e.preventDefault();
+          history(!e.shiftKey);
+          break;
+        case 's':
+          e.preventDefault();
+          setModal('export');
+          break;
+        case 'o':
+          e.preventDefault();
+          open();
+          break;
+        case 'k':
+          e.preventDefault();
+          side();
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(),
+          );
+          break;
+      }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  });
+
+  return (
+    <div className={'shell' + (left ? ' show-left' : '') + (right ? ' show-right' : '')}>
+      <header className="top">
+        <button
+          className="mobile-only icon-btn"
+          onClick={() => {
+            setLeft(true);
+            setRight(false);
+          }}
+          aria-label="展开目录"
+        >
+          <Menu />
+        </button>
+        <button className="brand" onClick={sample} title="打开示例论文">
+          <img src="/mark.svg" width={34} alt="" />
+          <span>PaperAlong</span>
+        </button>
+        <div className="file-name">
+          <span className={'file-icon' + (isWord ? '' : ' tex')}>{isWord ? 'W' : 'T'}</span>
+          <strong title={name}>{name}</strong>
+          {demo && <span className="file-tag">示例稿</span>}
+          {book.dirty && (
+            <span title="有尚未导出的修改" className="unsaved">
+              ●
+            </span>
+          )}
+        </div>
+        <div className="top-actions">
+          <button onClick={open} title="打开论文 (Ctrl+O)" aria-label="打开论文">
+            <FolderOpen />
+            <span>打开论文</span>
+          </button>
+          <i />
+          <button
+            className="icon-btn"
+            title="撤销 (Ctrl+Z)"
+            aria-label="撤销"
+            disabled={!book.canUndo}
+            onClick={() => history(true)}
+          >
+            <Undo2 />
+          </button>
+          <button
+            className="icon-btn"
+            title="重做 (Ctrl+Shift+Z)"
+            aria-label="重做"
+            disabled={!book.canRedo}
+            onClick={() => history(false)}
+          >
+            <Redo2 />
+          </button>
+          <button
+            className="main-btn export"
+            onClick={() => setModal('export')}
+            aria-label="导出副本"
+            title="导出副本 (Ctrl+S)"
+          >
+            <Download />
+            <span>导出副本</span>
+            <ChevronDown className="tiny" />
+          </button>
+        </div>
+      </header>
+
+      {left && (
+        <button aria-label="收起目录" className="scrim left-scrim" onClick={() => setLeft(false)} />
+      )}
+      <nav className="outline" aria-label="文稿大纲">
+        <div className="pane-heading">
+          <span>
+            <List />
+            文稿大纲
+          </span>
+          <button title="收起目录" aria-label="收起目录" onClick={() => setLeft(false)}>
+            <PanelLeft />
+          </button>
+        </div>
+        <div className="sections">
+          {headings.map((b) => (
+            <button
+              key={b.id}
+              className={(b.kind === 'subheading' ? 'depth ' : '') + (outline === b.id ? 'active' : '')}
+              onClick={() => {
+                setOutline(b.id);
+                go(b.id);
+              }}
+            >
+              {displayText(targetFor(b))}
+            </button>
+          ))}
+          {!headings.length && <button onClick={() => go('')}>文稿开头</button>}
+        </div>
+        <div className="outline-bottom">
+          <button onClick={() => side('notes')}>
+            <NotebookPen />
+            我的笔记<span>{notes.length}</span>
+          </button>
+          <button onClick={() => setModal('settings')}>
+            <Settings2 />
+            模型与隐私
+          </button>
+          <div className="local">
+            <LockKeyhole />
+            原文件留在本机
+          </div>
+        </div>
+      </nav>
+
+      <section className="canvas">
+        <div className="toolbar">
+          {!left && (
+            <button
+              title="显示目录"
+              aria-label="显示目录"
+              className="not-mobile"
+              onClick={() => setLeft(true)}
+            >
+              <PanelLeft />
+            </button>
+          )}
+          <div className="switch">
+            <button aria-pressed={!preview} onClick={() => preview && layout()}>
+              <BookOpen />
+              正文
+            </button>
+            <button aria-pressed={!!preview} onClick={() => !preview && layout()}>
+              <FileText />
+              {isWord ? '版式' : '源码'}
+            </button>
+          </div>
+          <div className="tools">
+            {!preview && (
+              <>
+                <button
+                  className="read-settings"
+                  title="阅读设置"
+                  aria-label="阅读设置"
+                  onClick={() => setModal('preferences')}
+                >
+                  Aa
+                </button>
+                <i />
+                <button className="not-mobile" disabled={!current} onClick={annotate}>
+                  <Highlighter />
+                  笔记
+                </button>
+                <button className="not-mobile" disabled={!current || !!current.readonly} onClick={edit}>
+                  <PencilLine />
+                  编辑
+                </button>
+              </>
+            )}
+            <button className="mobile-only" onClick={() => side()} aria-label="打开助手">
+              <Sparkles />
+            </button>
+            <button
+              className="not-mobile"
+              aria-label={right ? '收起助手' : '显示助手'}
+              onClick={() => setRight(!right)}
+            >
+              <PanelRight />
+            </button>
+          </div>
+        </div>
+        {preview ? (
+          <Original data={preview} tex={!isWord} />
+        ) : (
+          <div
+            className="reading"
+            ref={scroll}
+            style={{ '--size': size + 'px', '--leading': spacing } as CSSProperties}
+          >
+            <Reader
+              blocks={book.blocks}
+              active={selection}
+              noted={marked}
+              onSelect={select}
+              onEdit={edit}
+              onNote={annotate}
+              onAsk={() => side()}
+              onClear={() => select()}
+              onMultiple={multiple}
+            />
+          </div>
+        )}
+        <div className="statusline">
+          <span>{chars.toLocaleString('zh-CN')} 字</span>
+          <span>{book.dirty ? '有未导出的修改' : '保留原件'}</span>
+          <span>
+            {preview
+              ? '只读预览'
+              : selection
+                ? '已选 ' + displayText(selection).length + ' 字'
+                : '点选段落或划选文字'}
+          </span>
+        </div>
+      </section>
+
+      {right && (
+        <button aria-label="收起助手" className="scrim right-scrim" onClick={() => setRight(false)} />
+      )}
+      <aside className="sidebar" aria-label="改稿工具">
+        <div className="pane-heading tab-row">
+          <button aria-pressed={tab === 'assistant'} onClick={() => setTab('assistant')}>
+            <Sparkles />
+            AI 助手
+          </button>
+          <button aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>
+            <NotebookPen />
+            笔记{notes.length > 0 ? ' ' + notes.length : ''}
+          </button>
+          <button aria-label="关闭侧栏" title="收起侧栏" onClick={() => setRight(false)}>
+            <X />
+          </button>
+        </div>
+        <div className="side-content" hidden={tab !== 'assistant'}>
+          <button className="model" onClick={() => setModal('settings')}>
+            <span className={model ? 'dot online' : 'dot'} />
+            {model || '本地模式'} <ChevronDown />
+          </button>
+          <Assistant
+            key={JSON.stringify([version, current?.id, selection?.start, selection?.end])}
+            target={selection}
+            model={model}
+            sample={sampleProposal}
+            pending={assistantPending}
+            onSetup={() => setModal('settings')}
+            onLocate={() => current && go(current.id, true)}
+            onClear={() => select()}
+            onApply={apply}
+          />
+        </div>
+        {tab === 'notes' && (
+          <section className="notes">
+            <button className="outline-btn" disabled={!selection} onClick={annotate}>
+              <Plus />
+              为选文添加笔记
+            </button>
+            {!notes.length ? (
+              <div className="empty">
+                <MessageSquareText />
+                <strong>还没有笔记</strong>
+                <p>点选正文，记录想法和待修改的问题。</p>
+              </div>
+            ) : (
+              notes.map((n, i) => (
+                <section key={i} className="note">
+                  <button onClick={() => locateNote(n)}>“{n.quote}”</button>
+                  <p>{n.body}</p>
+                  <button
+                    title="删除笔记"
+                    onClick={() => {
+                      if (confirm('删除这条笔记？')) setNotes(notes.filter((_, j) => j !== i));
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </section>
+              ))
+            )}
+            <p className="hint">笔记只在本次会话保留，与论文分开导出。</p>
+            {!!notes.length && (
+              <button
+                onClick={() =>
+                  download(
+                    notes.map((n) => '“' + n.quote + '”\n' + n.body).join('\n\n'),
+                    title + '_笔记.txt',
+                  )
+                }
+              >
+                <ArrowDownToLine />
+                下载笔记
+              </button>
+            )}
+          </section>
+        )}
+      </aside>
+      {modal === 'edit' && selection && (
+        <EditDialog
+          target={selection}
+          initial={selection.original}
+          title="编辑选文"
+          action="应用修改"
+          close={() => setModal(null)}
+          commit={apply}
+        />
+      )}
+      {modal === 'note' && selection && (
+        <Dialog title="添加笔记" close={() => setModal(null)}>
+          <div className="edit-body">
+            <blockquote>{displayText(selection)}</blockquote>
+            <textarea
+              autoFocus
+              placeholder="记下想法…"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={4}
+              maxLength={4000}
+            />
+            <div className="dialog-actions">
+              <button
+                className="main-btn"
+                disabled={!note.trim()}
+                onClick={() => {
+                  setNotes([
+                    ...notes,
+                    {
+                      id: selection.block.id,
+                      quote: displayText(selection),
+                      body: note,
+                      target: selection,
+                    },
+                  ]);
+                  setModal(null);
+                  side('notes');
+                }}
+              >
+                <Check />
+                保存笔记
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+      {modal === 'preferences' && (
+        <Dialog title="阅读设置" close={() => setModal(null)}>
+          <div className="edit-body">
+            <div className="setting">
+              正文字号
+              <button title="调小" disabled={size <= 14} onClick={() => setSize(size - 1)}>
+                <Minus />
+              </button>
+              {size}
+              <button title="调大" disabled={size >= 26} onClick={() => setSize(size + 1)}>
+                <Plus />
+              </button>
+            </div>
+            <label className="setting">
+              行距
+              <input
+                type="range"
+                min="1.4"
+                max="2.5"
+                step=".05"
+                value={spacing}
+                onChange={(e) => setSpacing(Number(e.target.value))}
+              />
+            </label>
+            <p className="hint">仅调整屏幕上的阅读效果，保留原文件排版。</p>
+          </div>
+        </Dialog>
+      )}
+      {modal === 'settings' && (
+        <Dialog title="模型与隐私" close={() => setModal(null)}>
+          <div className="edit-body">
+            {model ? (
+              <p>
+                当前模型为 <b>{model}</b>。只在你点击发送时请求模型服务。
+              </p>
+            ) : (
+              <>
+                <p>当前为本地模式。可以直接改稿、写笔记或手写建议。示例稿自带一条预设建议。</p>
+                <p>
+                  {location.protocol === 'file:'
+                    ? '这是离线单文件版，已禁用联网。要连接 AI，请使用完整服务版。'
+                    : '如需 AI，在部署目录的 .env 中填写兼容 Chat Completions 的服务地址、模型名与密钥，重启服务。详见 .env.example。'}
+                </p>
+              </>
+            )}
+            <p>
+              原文件在浏览器处理。模型请求会发送选区文字、修改要求、当前候选和最近四轮对话。公式与引用以编号标记代替。
+            </p>
+            <p>字号与行距保存在本机。修改和笔记暂存在本页。退出、刷新或切换稿件前，请下载副本和笔记。</p>
+            {!demo && (
+              <button className="outline-btn" onClick={sample}>
+                打开示例稿
+              </button>
+            )}
+          </div>
+        </Dialog>
+      )}
+      {modal === 'export' && (
+        <Dialog title="导出副本" close={() => setModal(null)}>
+          <div className="edit-body">
+            <p className="hint">
+              只导出已应用的修改，原文件保持不变。未采纳的建议、对话和本页笔记均不会写入论文。
+            </p>
+            <button className="export-option" onClick={() => exportCopy(false)}>
+              <FileText />
+              下载 {isWord ? 'Word' : 'LaTeX'} 副本
+              <ChevronRight />
+            </button>
+            {isWord && (
+              <button className="export-option" onClick={() => exportCopy(true)}>
+                <PencilLine />
+                下载带修订标记的 Word 副本
+                <ChevronRight />
+              </button>
+            )}
+            {typeof navigator.share === 'function' && (
+              <button
+                className="export-option"
+                onClick={async () => {
+                  try {
+                    const file = new File(
+                      [Uint8Array.from(book.export()).buffer],
+                      title + '_副本.' + book.file.format,
+                      {
+                        type: isWord
+                          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                          : 'text/plain',
+                      },
+                    );
+                    if (!navigator.canShare?.({ files: [file] }))
+                      throw Error('本浏览器不支持分享此文件，请先下载。');
+                    await navigator.share({ files: [file] });
+                    setModal(null);
+                  } catch (e) {
+                    if (!(e instanceof DOMException && e.name === 'AbortError'))
+                      setProblem(errorText(e));
+                  }
+                }}
+              >
+                <Share2 />
+                分享副本
+                <ChevronRight />
+              </button>
+            )}
+          </div>
+        </Dialog>
+      )}
+      {saving && (
+        <Dialog title="正在处理文档" close={() => {}}>
+          <div className="edit-body">正在检查正文和受保护对象…</div>
+        </Dialog>
+      )}
+      {problem && (
+        <Dialog title="无法完成操作" close={() => setProblem('')}>
+          <div className="edit-body">{problem}</div>
+        </Dialog>
+      )}
+      {message && (
+        <div role="status" className="toast">
+          {message}
+        </div>
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<App />);
