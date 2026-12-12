@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { History, LocateFixed, RotateCcw, Trash2, MessagesSquare } from 'lucide-react';
+import { History, LocateFixed, RotateCcw, MessagesSquare } from 'lucide-react';
 import { displayText, targetFor, type Block, type Manuscript, type Target } from '../document/model';
 import { Discussions, type Discussion } from '../workspace/discussions';
 import { Comparison } from './shared';
@@ -9,17 +9,38 @@ type Props = {
   discussions: Discussions;
   book: Manuscript;
   locate: (target: Target, openChat?: boolean) => void;
+  resume: (clearSelection?: boolean) => void;
   restore: (block: Block) => void;
 };
 
 function ConversationCard({
   item,
+  resume: openAssistant,
   book,
   locate,
   discussions,
 }: Omit<Props, 'restore'> & { item: Discussion }) {
-  const t = item.target!;
+  const t = item.target;
   const { history, proposal, busy, input, isExample } = item.data;
+  function resume() {
+    discussions.select(item.room);
+    if (t) locate(t, true);
+    else openAssistant(true);
+  }
+  if (!t)
+    return (
+      <section className="record-card">
+        <div className="record-meta">
+          <span>自由讨论</span>
+          <span>{history.length} 轮</span>
+        </div>
+        <p className="record-summary">{input || history.at(-1)?.question}</p>
+        <button className="text-action" onClick={resume}>
+          <MessagesSquare />
+          继续讨论
+        </button>
+      </section>
+    );
   const current = book.get(t.block.id);
   const stale = current !== t.block;
   const state = stale
@@ -30,21 +51,12 @@ function ConversationCard({
         ? '待确认'
         : input
           ? '草稿'
-          : history.length + ' 轮对话';
+          : '选文';
   return (
     <section className="record-card">
       <div className="record-meta">
         <span className={!stale && item.pending ? 'record-open' : ''}>{state}</span>
-        <button
-          title="删除对话"
-          aria-label="删除对话"
-          onClick={() => {
-            if (confirm('删除这条对话及其中的建议和草稿？已应用的修改会保留。'))
-              discussions.remove(item);
-          }}
-        >
-          <Trash2 />
-        </button>
+        <span>{history.length ? history.length + ' 轮' : ''}</span>
       </div>
       <button
         className="record-quote"
@@ -73,7 +85,7 @@ function ConversationCard({
           <p className="record-summary">
             {input || history.at(-1)?.question || displayText(t, proposal)}
           </p>
-          <button className="text-action" onClick={() => locate(t, true)}>
+          <button className="text-action" onClick={resume}>
             <MessagesSquare />
             继续讨论
           </button>
@@ -83,9 +95,10 @@ function ConversationCard({
   );
 }
 
-export function Records({ discussions, book, locate, restore }: Props) {
+export function Records({ discussions, book, locate, restore, resume }: Props) {
   useSyncExternalStore(discussions.subscribe, discussions.revision);
   const records = discussions.records;
+  const groups = Map.groupBy(records, (record) => record.room);
   const changes = book.blocks.flatMap((after, i) => {
     const before = book.file.blocks[i];
     return before.text === after.text ? [] : [{ after, before }];
@@ -98,7 +111,7 @@ export function Records({ discussions, book, locate, restore }: Props) {
     <section className="records">
       <div className="switch">
         <button aria-pressed={chat} onClick={() => setWhich('chat')}>
-          对话 {records.length}
+          对话 {groups.size}
         </button>
         <button aria-pressed={!chat} onClick={() => setWhich('changes')}>
           已改段落 {changes.length}
@@ -106,14 +119,30 @@ export function Records({ discussions, book, locate, restore }: Props) {
       </div>
       {chat ? (
         records.length ? (
-          records.map((t) => (
-            <ConversationCard
-              key={t.id}
-              item={t}
-              book={book}
-              locate={locate}
-              discussions={discussions}
-            />
+          [...groups].map(([room, entries]) => (
+            <section key={room.id} className="room-records">
+              <button
+                className="room-heading"
+                onClick={() => {
+                  discussions.select(room);
+                  resume();
+                }}
+              >
+                <MessagesSquare />
+                <strong>{room.name}</strong>
+                <small>{discussions.current === room ? '当前对话' : '切换对话'}</small>
+              </button>
+              {entries.map((t) => (
+                <ConversationCard
+                  key={t.id}
+                  item={t}
+                  resume={resume}
+                  book={book}
+                  locate={locate}
+                  discussions={discussions}
+                />
+              ))}
+            </section>
           ))
         ) : (
           <div className="empty">

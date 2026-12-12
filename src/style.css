@@ -573,16 +573,6 @@ select:focus-visible {
   min-height: 0;
   flex: 1;
 }
-.model {
-  font-size: 12px;
-  align-self: flex-start;
-  margin: 13px 16px 2px;
-  max-width: 90%;
-  padding: 6px 9px;
-  overflow: hidden;
-  color: var(--muted);
-}
-.model .lucide,
 .form-bar .lucide,
 .api-hint .lucide {
   width: 14px;
@@ -1186,10 +1176,6 @@ input[type='range'] {
   .tab-row {
     height: 49px;
   }
-  .model {
-    margin: 6px 12px 0;
-    padding: 4px 8px;
-  }
   .thread,
   .notes {
     padding: 8px 18px 16px;
@@ -1228,8 +1214,7 @@ input[type='range'] {
     height: 96dvh;
   }
   .composer .shortcuts,
-  .composer .api-hint,
-  .model {
+  .composer .api-hint {
     display: none;
   }
   .tab-row {
@@ -1651,4 +1636,418 @@ dialog:has(.full-figure) {
   .side-content:has(.suggestion) .shortcuts {
     display: none;
   }
+}
+
+/* The conversation follows the reader, while each proposal stays with its passage. */
+.conversation-bar,
+.room-picker,
+.clip-bar,
+.turn-ref,
+.library-tools,
+.library-tools label,
+.source-name,
+.part-head,
+.parts-heading,
+.library-footer > div {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.conversation-bar {
+  margin: 14px 19px 0;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.conversation-bar button {
+  padding: 8px;
+}
+.room-picker {
+  flex: 1;
+  position: relative;
+  color: var(--green);
+}
+.room-picker select {
+  appearance: none;
+  width: 100%;
+  padding: 8px 25px 8px 32px;
+  background: var(--faint);
+  border-radius: 7px;
+  border: 0;
+  font-weight: 550;
+  text-overflow: ellipsis;
+}
+.room-picker svg {
+  position: absolute;
+  pointer-events: none;
+  left: 9px;
+}
+.room-picker svg:last-child {
+  left: auto;
+  right: 7px;
+  width: 14px;
+}
+.conversation-bar .library-open {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  color: var(--green);
+  gap: 5px;
+  margin-left: 3px;
+}
+.room-editor input,
+.library-tools label {
+  border: 1px solid #d5ded9;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: white;
+}
+.room-editor input {
+  width: 100%;
+  margin: 7px 0 12px;
+  font-size: 16px;
+}
+.room-editor button:first-child {
+  color: #a04130;
+  margin-right: auto;
+}
+.api-hint {
+  max-width: 100%;
+}
+.api-hint span:last-of-type,
+.turn-quote span,
+.clip-bar span,
+.source-name span,
+.parts-heading strong,
+.part-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.record-meta {
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.turn:first-child {
+  margin-top: 4px;
+}
+.turn + .excerpt {
+  margin-top: 18px;
+}
+.turn-quote {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 5px 1px;
+  justify-content: flex-start;
+  margin-bottom: 3px;
+}
+.turn-quote svg.lucide,
+.turn-ref svg.lucide,
+.clip-bar svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.turn-ref {
+  color: var(--green);
+  font-size: 12px;
+  gap: 5px;
+  margin: 0 0 8px;
+}
+.clip-bar {
+  background: var(--sage);
+  color: var(--green);
+  border-radius: 9px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.clip-bar button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.clip-bar span {
+  margin-right: auto;
+}
+
+dialog:has(.library) {
+  width: min(810px, 94vw);
+}
+.library {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(88dvh - 68px);
+}
+.library.dragging {
+  outline: 2px dashed var(--green);
+  outline-offset: -4px;
+}
+.library-tools {
+  padding: 17px 22px;
+  gap: 14px;
+}
+.library-tools label {
+  flex: 1;
+  gap: 8px;
+  color: var(--muted);
+}
+.library-tools input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  width: 100%;
+  min-width: 0;
+}
+.library-tools label:focus-within {
+  border-color: var(--green);
+}
+.library-status {
+  padding: 0 22px 12px;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 100px;
+  margin: 0;
+  font-size: 13px;
+}
+.library-status button {
+  float: right;
+}
+.drop-reference {
+  margin: 0 22px;
+  padding: 35px 12px;
+  border: 1px dashed #adbfba;
+  border-radius: 12px;
+  background: var(--faint);
+  gap: 10px;
+  flex-direction: column;
+  white-space: normal;
+  color: var(--muted);
+  overflow-y: auto;
+}
+.drop-reference > svg.lucide {
+  width: 34px;
+  height: 34px;
+  color: var(--green);
+}
+.drop-reference strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.drop-reference span {
+  font-weight: 400;
+  font-size: 13px;
+}
+.sources {
+  display: grid;
+  grid-template-columns: minmax(185px, 28%) minmax(0, 1fr);
+  min-height: 0;
+  height: min(475px, 55dvh);
+  border-block: 1px solid var(--line);
+}
+.shelf,
+.parts {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+}
+.shelf {
+  background: #f6f8f5;
+  border-right: 1px solid var(--line);
+  padding: 14px 9px;
+}
+.shelf button {
+  font-size: 13px;
+  color: var(--text);
+  justify-content: flex-start;
+  min-width: 0;
+}
+.shelf > button {
+  width: 100%;
+  margin-bottom: 5px;
+}
+.shelf button[aria-pressed='true'],
+.library-footer button[aria-pressed='true'] {
+  background: var(--sage);
+  color: var(--green);
+}
+.source-name {
+  margin: 4px 0;
+}
+.source-name button:first-child {
+  flex: 1;
+}
+.source-name button:last-child {
+  color: var(--muted);
+  padding-inline: 7px;
+}
+.source-name svg.lucide {
+  width: 15px;
+}
+.parts {
+  padding: 14px 20px;
+  background: #fcfdfb;
+}
+.parts-heading,
+.part-head {
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.parts-heading span,
+.part-head span {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.parts-heading span,
+.part-head span {
+  margin-left: auto;
+}
+.part {
+  display: block;
+  margin-bottom: 12px;
+  padding: 12px 15px;
+  background: white;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.part:hover,
+.part.checked {
+  border-color: #78a998;
+}
+.part.checked {
+  background: #f1f8f4;
+}
+.part-head {
+  color: var(--green);
+}
+.part input {
+  margin: 0;
+  accent-color: var(--green);
+  width: 16px;
+  height: 16px;
+  flex: none;
+  cursor: pointer;
+}
+.part-text mark {
+  background: #ffe6a6;
+  color: inherit;
+}
+.part-text {
+  position: relative;
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12.25em;
+  overflow: auto;
+  cursor: text;
+  user-select: text;
+}
+.library-footer {
+  padding: 13px 22px 18px;
+}
+.library-footer > div {
+  justify-content: space-between;
+  gap: 7px;
+  margin-top: 10px;
+}
+.library-footer button:first-child {
+  font-size: 13px;
+  color: var(--green);
+}
+@media (max-width: 850px) {
+  .conversation-bar {
+    margin: 8px 15px 0;
+  }
+}
+@media (max-width: 620px) {
+  .library {
+    max-height: calc(88dvh - 58px);
+  }
+  .library-tools,
+  .library-footer {
+    padding: 12px 14px;
+    gap: 7px;
+  }
+  .library-tools input {
+    font-size: 16px;
+  }
+  .library-tools label {
+    padding: 8px;
+    gap: 5px;
+  }
+  .library-tools button {
+    padding: 9px 11px;
+  }
+  .library-status {
+    padding-inline: 14px;
+  }
+  .drop-reference {
+    margin: 0 14px;
+    padding: 20px 8px;
+  }
+  .sources {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 57dvh;
+  }
+  .shelf {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 7px 11px;
+  }
+  .shelf > button,
+  .source-name {
+    width: auto;
+    margin: 0;
+    flex: none;
+    max-width: 225px;
+  }
+  .parts {
+    padding: 12px 14px;
+  }
+  .library-footer .hint {
+    font-size: 12px;
+  }
+  .part {
+    padding: 10px 12px;
+  }
+}
+@media (max-width: 365px) {
+  .conversation-bar {
+    margin-inline: 10px;
+    gap: 1px;
+  }
+  .library-tools button svg.lucide,
+  .library-footer button svg.lucide {
+    display: none;
+  }
+}
+.room-records + .room-records {
+  margin-top: 20px;
+}
+.room-heading {
+  color: var(--green);
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline: 3px;
+}
+.room-heading strong {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.room-heading small {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
 }

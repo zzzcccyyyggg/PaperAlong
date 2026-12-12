@@ -238,7 +238,7 @@ function Workspace({
   const snapshot = useRef({
     notes: session.notes,
     revision: discussions.revision(),
-    hadRecords: discussions.records.length > 0,
+    hadRecords: discussions.hasContent,
   });
   useLayoutEffect(() => {
     if (!preview && scroll.current) restorePlace(scroll.current, place.current);
@@ -289,7 +289,7 @@ function Workspace({
       modal === 'edit' ||
       (notes !== snapshot.current.notes && (notes.length > 0 || snapshot.current.notes.length > 0)) ||
       (discussions.revision() !== snapshot.current.revision &&
-        (discussions.records.length > 0 || snapshot.current.hadRecords));
+        (discussions.hasContent || snapshot.current.hadRecords));
     return () => {
       pending.current = () => false;
     };
@@ -451,7 +451,7 @@ function Workspace({
       snapshot.current = {
         notes,
         revision: discussions.revision(),
-        hadRecords: discussions.records.length > 0,
+        hadRecords: discussions.hasContent,
       };
       book.markSaved();
       setModal(null);
@@ -749,10 +749,6 @@ function Workspace({
           </button>
         </div>
         <div className="side-content" hidden={tab !== 'assistant'}>
-          <button className="model" onClick={() => setModal('settings')}>
-            <span className={model ? 'dot online' : 'dot'} />
-            {model || '本地模式'} <ChevronDown />
-          </button>
           <Assistant
             key={JSON.stringify([version, current?.id, selection?.start, selection?.end])}
             target={selection}
@@ -761,13 +757,23 @@ function Workspace({
             discussions={discussions}
             blocks={book.blocks}
             onSetup={() => setModal('settings')}
+            onReturn={(t) => locateRecord(t, true)}
             onLocate={() => current && go(current.id, true)}
             onClear={() => select()}
             onApply={(text) => apply(text, true)}
           />
         </div>
         {tab === 'records' && (
-          <Records discussions={discussions} book={book} locate={locateRecord} restore={restore} />
+          <Records
+            resume={(clear) => {
+              if (clear) select();
+              side();
+            }}
+            discussions={discussions}
+            book={book}
+            locate={locateRecord}
+            restore={restore}
+          />
         )}
         {tab === 'notes' && (
           <section className="notes">
@@ -924,10 +930,10 @@ function Workspace({
               </>
             )}
             <p>
-              原文件在浏览器处理。模型请求会发送选区文字、修改要求、当前候选和最近四轮对话。勾选「前后文」后，本轮还会发送上方预览的内容。识别出的公式与引用以标记代替。
+              原文件在浏览器处理。点击发送会提交本次选文、要求、当前候选和所选对话最近四轮问答。仅本轮附上的前后文、文献摘录及其文件名和位置会一同发送。识别出的公式与引用以标记代替。
             </p>
             <p>
-              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留笔记、对话与阅读位置，可在导出时保存私人工作稿。
+              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留笔记、对话、文献文本与阅读位置，可在导出时保存私人工作稿。
             </p>
             {!demo && (
               <button className="outline-btn" onClick={sample}>
@@ -941,7 +947,7 @@ function Workspace({
         <Dialog title="导出副本" close={() => setModal(null)}>
           <div className="edit-body">
             <p className="hint">
-              只导出已应用的修改，原文件保持不变。未采纳的建议、对话和本页笔记均不会写入论文。
+              只导出已应用的修改，原文件保持不变。未采纳的建议、对话、参考资料库和笔记均不会写入论文。
             </p>
             <button
               className="export-summary"
@@ -1003,7 +1009,7 @@ function Workspace({
               </button>
               <p>
                 下次用「打开论文」载入 .paperalong
-                文件，继续上次的进度。含原件、修改、笔记、对话及未发送的草稿。文件未加密，请勿作为论文发送。
+                文件，继续上次的进度。含原件、修改、笔记、对话、草稿和文献提取的文字。重开后需重新勾选摘录。文件未加密，请勿作为论文发送。
               </p>
             </div>
           </div>

@@ -3,7 +3,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  CircleHelp,
+  BookMarked,
   CornerDownLeft,
   LocateFixed,
   LockKeyhole,
@@ -19,6 +19,8 @@ import { combinePieces, suggestionPieces } from '../document/suggestions';
 import { Comparison, Dialog } from './shared';
 
 import { surrounding } from '../document/context';
+import { ConversationBar } from './ConversationBar';
+import { Library } from './Library';
 import { NumberCheck } from './NumberCheck';
 import { Discussions, type Mode } from '../workspace/discussions';
 type Props = {
@@ -30,6 +32,7 @@ type Props = {
   onApply: (s: string) => void;
   onSetup: () => void;
   onLocate: () => void;
+  onReturn: (t: Target) => void;
   onClear: () => void;
 };
 export function GuardInfo({ target }: { target: Target }) {
@@ -101,7 +104,13 @@ export function EditDialog({
   );
 }
 
-export function Assistant({
+export function Assistant(props: Props) {
+  const { discussions } = props;
+  useSyncExternalStore(discussions.subscribe, discussions.revision);
+  return <Conversation key={discussions.current.id} {...props} />;
+}
+
+function Conversation({
   target,
   sample,
   model,
@@ -110,15 +119,18 @@ export function Assistant({
   onApply,
   onSetup,
   onLocate,
+  onReturn,
   onClear,
 }: Props) {
-  useSyncExternalStore(discussions.subscribe, discussions.revision);
+  const timeline = discussions.timeline();
+  const { clips } = discussions.current;
+  const [library, setLibrary] = useState<'browse' | 'preview'>();
   const active = discussions.find(target);
   const draft = useMemo(
     () => active ?? discussions.open(target, sample),
     [active, discussions, target, sample],
   );
-  const { history, proposal, isExample, input, mode, busy, problem } = draft.data;
+  const { proposal, isExample, input, mode, busy, problem } = draft.data;
   const setInput = (input: string) => draft.update({ input });
   const setMode = (mode: Mode) => draft.update({ mode });
   const [include, setInclude] = useState(false);
@@ -139,11 +151,11 @@ export function Assistant({
   const composer = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = list.current;
-    if (el && (history.length || busy || problem)) el.scrollTop = el.scrollHeight;
-  }, [history, busy, problem, proposal]);
+    if (el && (timeline.length || busy || problem)) el.scrollTop = el.scrollHeight;
+  }, [timeline.length, busy, problem, proposal]);
 
   function submit() {
-    if (!target || !input.trim() || busy) return;
+    if (!input.trim() || busy) return;
     if (!model) return onSetup();
     void draft.submit(fetch, include ? context : undefined);
     setInclude(false);
@@ -151,7 +163,66 @@ export function Assistant({
   const notice = target && proposal ? checkCandidate(target, proposal) : '';
   return (
     <>
+      <ConversationBar discussions={discussions} openLibrary={() => setLibrary('browse')} />
+      {library && (
+        <Library
+          discussions={discussions}
+          preview={library === 'preview'}
+          close={() => setLibrary(undefined)}
+        />
+      )}
       <div className="thread" ref={list}>
+        {timeline.map(({ entry, turn: { question, answer, mode: m, sources, order } }, i) => {
+          const anchor = entry.target;
+          const stale = anchor && !blocks.includes(anchor.block);
+          const text = anchor ? displayText(anchor, answer) : answer;
+          return (
+            <div className="turn" key={order ?? i}>
+              {anchor && (
+                <button
+                  className="turn-quote"
+                  title={stale ? '原句已变，仅供回看' : '选中这段正文'}
+                  disabled={stale}
+                  onClick={() => onReturn(anchor)}
+                >
+                  <LocateFixed />
+                  <span>
+                    {stale && '原句已变 · '}
+                    {displayText(anchor)}
+                  </span>
+                </button>
+              )}
+              <p className="question">{question}</p>
+              {sources?.map((s, n) => (
+                <small className="turn-ref" key={n}>
+                  <BookMarked />
+                  {s}
+                </small>
+              ))}
+              {m === 'discuss' ? (
+                <p>{text}</p>
+              ) : (
+                <details>
+                  <summary>第 {i + 1} 轮改写</summary>
+                  <p>{text}</p>
+                  {entry === draft && !stale && (
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        draft.update({ isExample: false, problem: '', proposal: answer });
+                      }}
+                    >
+                      使用这版
+                    </button>
+                  )}
+                  {anchor && entry !== draft && !stale && (
+                    <button onClick={() => onReturn(anchor)}>回到该选文</button>
+                  )}
+                </details>
+              )}
+            </div>
+          );
+        })}
         {target ? (
           <section className="excerpt">
             <div className="section-meta">
@@ -169,34 +240,14 @@ export function Assistant({
             <GuardInfo target={target} />
           </section>
         ) : (
-          <div className="empty">
-            <MessageCircle />
-            <strong>从一句话开始</strong>
-            <p>点选一个段落或划选原句，和 AI 讨论、修改，也可以自己动笔。</p>
-          </div>
-        )}
-        {target &&
-          history.map(({ question, answer, mode: m }, i) => (
-            <div className="turn" key={i}>
-              <p className="question">{question}</p>
-              {m === 'discuss' ? (
-                <p>{displayText(target, answer)}</p>
-              ) : (
-                <details>
-                  <summary>第 {i + 1} 轮改写</summary>
-                  <p>{displayText(target, answer)}</p>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      draft.update({ isExample: false, problem: '', proposal: answer });
-                    }}
-                  >
-                    使用这版
-                  </button>
-                </details>
-              )}
+          !timeline.length && (
+            <div className="empty">
+              <MessageCircle />
+              <strong>从一个问题开始</strong>
+              <p>直接提问或附上文献。点选段落后，就能在这个对话里继续改稿。</p>
             </div>
-          ))}
+          )
+        )}
         {target && proposal && (
           <section className="suggestion">
             <div className="section-meta">
@@ -265,7 +316,18 @@ export function Assistant({
         )}
       </div>
       <div className="composer">
-        {target && !busy && !include && (
+        {clips.length > 0 && (
+          <div className="clip-bar">
+            <button onClick={() => setLibrary('preview')} title="预览文献摘录">
+              <BookMarked />
+              <span>{clips[0].source.title}</span>本轮 {clips.length} 段
+            </button>
+            <button onClick={() => discussions.setClips([])} aria-label="移除本轮摘录">
+              <X />
+            </button>
+          </div>
+        )}
+        {target && !busy && !include && !clips.length && (
           <div className="shortcuts">
             {!target.block.readonly && (
               <>
@@ -335,11 +397,11 @@ export function Assistant({
             rows={3}
             value={input}
             maxLength={1500}
-            disabled={busy || !target}
+            disabled={busy}
             aria-label="给 AI 的要求"
             placeholder={
               !target
-                ? '请先选中正文'
+                ? '讨论论文，或就参考文献提问…'
                 : mode === 'revise'
                   ? proposal
                     ? '继续调整这段文字…'
@@ -367,7 +429,7 @@ export function Assistant({
                 disabled={busy}
                 onChange={(e) => setMode(e.target.value as Mode)}
               >
-                <option value="revise" disabled={!!target?.block.readonly}>
+                <option value="revise" disabled={!target || !!target.block.readonly}>
                   改写
                 </option>
                 <option value="discuss">讨论</option>
@@ -408,20 +470,18 @@ export function Assistant({
                 type="submit"
                 className="send"
                 aria-label="发送"
-                disabled={!input.trim() || !target}
+                disabled={!input.trim()}
               >
                 <ArrowUp />
               </button>
             )}
           </div>
         </form>
-        <button className="api-hint" onClick={onSetup}>
-          <CircleHelp />
-          {model
-            ? include
-              ? '本轮将附带上方预览的前后文'
-              : '发送选文、要求、候选与最近四轮对话'
-            : '未连接模型 · 查看接入方式'}
+        <button className="api-hint" onClick={onSetup} title="模型与隐私">
+          <span className={model ? 'dot online' : 'dot'} />
+          <span>{model || '本地模式'}</span>
+          {model ? (include ? '· 本轮附带前后文' : '· 仅沿用本对话最近四轮') : '· 查看模型接入方式'}{' '}
+          <ChevronDown />
         </button>
       </div>
       {choosing && target && (

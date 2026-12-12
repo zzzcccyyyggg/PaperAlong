@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.2.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.3.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -41,12 +41,23 @@ On a phone use a browser that can open local HTML files or host the app behind a
 ## Continue an edit
 
 - Select prose and press `F2` to edit it in context. Apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`. Table cells use a larger edit dialog.
+- Changing the selection keeps your current conversation open. Use **+** to start a separate discussion about the same passage. Switch conversations in the drop-down without losing the selection. The pencil button lets you rename or delete a conversation.
 - In **记录**, choose **对话** to resume a conversation, including an unsent draft or pending suggestion. Replies stay with the passage that started the request. If the original wording has changed, older suggestions are available for reference only.
 - Choose **已改段落** to compare individual paragraphs to the original. Restoring one paragraph is undoable. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
 
 ![Compare changes with the original document](docs/changes.png)
 
-To continue on another device, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates and drafts. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+To continue on another device, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+
+## Work with sources
+
+![Choose individual excerpts from a local library](docs/library.png)
+
+Open **文献 → 导入文献** to add one or more PDFs, DOCX files, UTF-8 text, Markdown, BibTeX or RIS files. Each manuscript has its own library. Search by filename, text or citation key, then check up to three excerpts and preview them before clicking **附到本轮**. You can clear the manuscript selection to discuss sources on their own.
+
+Only the selected excerpts (up to 1,600 UTF-16 code units each), filenames and locations accompany the next message in that conversation. Re-select excerpts after sending, even if the request fails. Earlier questions and answers may still mention those sources.
+
+Each file can be up to 20 MB. The library holds up to 5 MB of extracted data. PDFs are limited to 300 pages and need a text layer. Page numbers refer to physical pages. Check columns, character recognition and references against the source. Common BibTeX and RIS fields are searchable. Citation insertion and automatic bibliography formatting are outside the scope of this preview.
 
 ## Optional model
 
@@ -60,9 +71,9 @@ PAPERALONG_API_KEY=
 
 Use **讨论** to discuss a passage and **改写** to request a proposal. Refine the proposal in a follow-up, edit it manually, or pick individual changes. Only explicit confirmation updates the manuscript.
 
-- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
+- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns from the active conversation across selections to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
 - Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
-- Save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored automatically. Each passage has its own conversation. Manuscript downloads exclude the session's private notes and AI discussion. Original comments, revisions and metadata may still be present.
+- Save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored automatically. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
 
 ## Scope
 
@@ -78,6 +89,8 @@ npm test
 npm run build
 npx playwright-core install chromium
 npm run test:browser
+npm run portable
+npm run test:portable
 ~~~
 
 The browser suite uses a local mock model. Set `CHROMIUM_PATH` to use a local browser executable.

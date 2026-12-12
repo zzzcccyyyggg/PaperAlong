@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { pdfFixture } from './pdf-fixture.mjs';
 import { chromium } from 'playwright-core';
 import { strFromU8, unzipSync } from 'fflate';
 
@@ -156,6 +157,27 @@ try {
   await capture(phone, 'phone');
   await button(phone, '和 AI 讨论').tap();
   await capture(phone, 'phone-review');
+  await button(phone, '参考文献').tap();
+  await phone.getByLabel('选择文献文件').setInputFiles([
+    {
+      name: '遮荫与步行.bib',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('@article{shade2025, title={步行热舒适度调查}, year={2025}}'),
+    },
+    {
+      name: '城市微气候.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('本次调查记录了街道遮荫与热舒适的关系。\n\n后续研究需要控制湿度与风速。'),
+    },
+  ]);
+  await phone.getByLabel('遮荫与步行.bib · shade2025').check();
+  await capture(phone, 'phone-library');
+  assert.ok(await phone.getByRole('dialog').evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+  await button(phone, '附到本轮').tap();
+  await button(phone, '新建对话').tap();
+  assert.equal(await phone.locator('.clip-bar').count(), 0);
+  await phone.getByLabel('选择对话').selectOption({ label: '论文修改' });
+  await button(phone, '移除本轮摘录').tap();
   await button(phone, '应用修改').tap();
   assert.equal(await phone.locator('.sidebar').isVisible(), false);
   await button(phone, '笔记').tap();
@@ -203,6 +225,13 @@ try {
   assert.equal(await resume.getByLabel('给 AI 的要求').inputValue(), '等我核对统计口径');
   assert.ok(await resume.locator('.reading').evaluate((el) => el.scrollTop > 120));
   assert.match(await resume.locator('.excerpt p').textContent(), /树冠覆盖比例/);
+  await button(resume, '参考文献').click();
+  await resume
+    .locator('.part-text')
+    .getByText(/步行热舒适度调查/)
+    .waitFor();
+  assert.equal(await resume.locator('.part input:checked').count(), 0);
+  await button(resume, '完成').click();
   await resume.locator('.tab-row').getByText(/笔记/).click();
   await resume.locator('.note').getByText('确认相关性').waitFor();
   await button(resume, '记录').click();
@@ -217,7 +246,7 @@ try {
   const again = await download(resume, '下载带修订标记的 Word 副本');
   const tracked = strFromU8(unzipSync(new Uint8Array(again))['word/document.xml']);
   assert.match(tracked, /w:delText/);
-  assert.doesNotMatch(tracked, /等我核对|确认相关性/);
+  assert.doesNotMatch(tracked, /等我核对|确认相关性|shade2025|后续研究需要控制/);
   assert.equal(requests.length, 0);
   await resume.close();
   console.log(
@@ -275,7 +304,7 @@ try {
   await send('调整');
   assert.ok(!JSON.stringify(requests[1]).includes('12 条城市街道'));
   await ai.locator('article .line').nth(3).click();
-  assert.equal(await ai.locator('.turn').count(), 0);
+  assert.equal(await ai.locator('.turn').count(), 2);
   await ai.getByLabel('给 AI 的要求').fill('这是另一段的草稿');
   await button(ai, '记录').click();
   await ai.locator('.record-card').filter({ hasText: '调整' }).getByText('继续讨论').click();
@@ -311,6 +340,75 @@ try {
   assert.match(await ai.locator('.number-check').textContent(), /12.*21/);
   await button(ai, '保留原文').click();
   assert.match(await ai.locator('article .line').nth(3).textContent(), /12 条城市街道/);
+  await send('沿用前面的结论，调整这一段');
+  assert.equal(requests[3].messages.length, 8);
+  assert.equal(JSON.parse(requests[3].messages.at(-1).content).当前候选, '');
+  assert.match(JSON.parse(requests[3].messages.at(-1).content).选文, /12 条/);
+  const selection = await ai.locator('.excerpt p').textContent();
+  await button(ai, '新建对话').click();
+  assert.equal(await ai.locator('.turn').count(), 0);
+  assert.equal(await ai.locator('.suggestion').count(), 0);
+  assert.equal(await ai.locator('.excerpt p').textContent(), selection);
+  await button(ai, '管理对话').click();
+  await ai.getByLabel('对话名称').fill('核对文献');
+  await button(ai, '保存名称').click();
+  await button(ai, '清除选文').click();
+  assert.equal(await ai.getByLabel('助手模式').inputValue(), 'discuss');
+  await button(ai, '参考文献').click();
+  await ai.getByLabel('选择文献文件').setInputFiles([
+    { name: '街道热舒适.pdf', mimeType: 'application/pdf', buffer: pdfFixture() },
+    {
+      name: '调查笔记.md',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('分时段记录树荫覆盖率，同时记录气温、湿度和行人对舒适度的评价。'),
+    },
+  ]);
+  await ai.getByText('调查笔记.md', { exact: true }).first().waitFor();
+  assert.equal(
+    await ai
+      .locator('.library-status.error')
+      .textContent({ timeout: 400 })
+      .catch(() => ''),
+    '',
+  );
+  await ai.getByLabel('搜索文献').fill('shade');
+  await ai.getByLabel('街道热舒适.pdf · 第 1 页').check();
+  assert.equal((await ai.locator('.part-text mark').textContent()).toLowerCase(), 'shade');
+  await capture(ai, 'search');
+  await ai.getByLabel('搜索文献').fill('');
+  await capture(ai, 'library');
+  await button(ai, '附到本轮').click();
+  assert.equal(requests.length, 4);
+  await send('这篇文献能够支持因果判断吗？');
+  const sourceRequest = requests[4].messages;
+  assert.equal(sourceRequest.length, 2);
+  const plain = JSON.parse(sourceRequest.at(-1).content);
+  assert.equal(plain.选文, '');
+  assert.equal(plain.文献摘录[0].位置, '第 1 页');
+  assert.match(plain.文献摘录[0].摘录, /correlated/);
+  assert.doesNotMatch(JSON.stringify(sourceRequest), /Wind speed|分时段记录|12 条|沿用/);
+  assert.equal(await ai.locator('.clip-bar').count(), 0);
+  await ai.locator('article .line').nth(3).click();
+  assert.equal(await ai.locator('.turn').count(), 1);
+  await capture(ai, 'conversation');
+  await send('结合刚才的讨论修改');
+  assert.equal(requests[5].messages.length, 4);
+  assert.doesNotMatch(JSON.stringify(requests[5].messages.slice(1)), /correlated|文献摘录|沿用/);
+  await button(ai, '记录').click();
+  await button(ai, '对话 2').click();
+  await capture(ai, 'rooms');
+  await ai.locator('.room-heading').filter({ hasText: '论文修改' }).click();
+  assert.equal(await ai.locator('.excerpt p').textContent(), selection);
+  await ai.getByLabel('选择对话').selectOption({ label: '论文修改' });
+  assert.equal(await ai.locator('.turn').count(), 4);
+  await ai.locator('.turn-quote').first().click();
+  await ai.getByText('树荫与热舒适度相关。', { exact: true }).last().waitFor();
+  assert.equal(await ai.locator('.excerpt p').textContent(), '树荫与热舒适度相关。');
+  await ai.getByLabel('选择对话').selectOption({ label: '核对文献' });
+  await button(ai, '管理对话').click();
+  await button(ai, '删除对话').click();
+  assert.equal(await ai.locator('.turn').count(), 4);
+  console.log('✓ independent rooms, cross-passage turns, searchable local PDF and one-time excerpts');
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

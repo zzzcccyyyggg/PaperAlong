@@ -5,11 +5,13 @@ import {
   checkCandidate,
   displayText,
   openable,
+  sameTarget,
   targetFor,
   type Block,
   type Target,
 } from '../document/model.ts';
 import { readTex } from '../document/tex.ts';
+import { MAX_CLIPS, validateLibrary, type Reference } from './references.ts';
 import { Discussions, type Mode, type Turn } from './discussions.ts';
 
 export type Note = { id: string; quote: string; body: string; target: Target };
@@ -25,11 +27,21 @@ type Anchor = { index: number; quote: string } & (
   { archived: true } | { archived: false; start: number; end: number }
 );
 type SavedSession = {
-  version: 1;
+  version: 1 | 2;
+  rooms?: string[];
+  activeRoom?: number;
+  library?: Reference[];
   name: string;
   edits: { index: number; before: string; after: string }[];
   notes: { anchor: Anchor; body: string }[];
-  chats: { anchor: Anchor; history: Turn[]; input: string; proposal: string; mode: Mode }[];
+  chats: {
+    room?: number;
+    anchor?: Anchor;
+    history: Turn[];
+    input: string;
+    proposal: string;
+    mode: Mode;
+  }[];
   selection?: Anchor;
   place?: Place;
 };
@@ -83,7 +95,9 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
     const m: SavedSession = JSON.parse(
       new TextDecoder('utf-8', { fatal: true }).decode(files['workspace.json']),
     );
-    requireValid(m.version === 1 && isText(m.name, 512) && !/[/\\\x00-\x1f]/u.test(m.name));
+    requireValid(
+      (m.version === 1 || m.version === 2) && isText(m.name, 512) && !/[/\\\x00-\x1f]/u.test(m.name),
+    );
     const source = /\.docx$/i.test(m.name) ? 'source.docx' : 'source.tex';
     requireValid(
       names.has(source) && Array.isArray(m.edits) && Array.isArray(m.notes) && Array.isArray(m.chats),
@@ -136,20 +150,78 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       const target = resolve(anchor);
       return { target, quote: anchor.quote, id: target.block.id, body };
     });
-    for (const { anchor, history, input, proposal, mode } of m.chats.reverse()) {
-      const target = resolve(anchor);
+    // v1 kept a separate history per selection. Never silently share one
+    // passage's questions with another when resuming an old manuscript.
+    const legacy = m.version === 1;
+    let active = 0;
+    if (!legacy) {
+      requireValid(Array.isArray(m.rooms) && m.rooms.length && Number.isSafeInteger(m.activeRoom));
+      active = m.activeRoom!;
+      requireValid(active >= 0 && active < m.rooms.length && Array.isArray(m.library));
+      validateLibrary(m.library);
+      requireValid(new Set(m.library.map((r) => r.title)).size === m.library.length);
+      discussions.library = m.library;
+      m.rooms.forEach((name, i) => {
+        requireValid(isText(name, 64) && name.trim());
+        if (!i) discussions.rename(discussions.current, name);
+        else discussions.create(name);
+      });
+    }
+    const orders = new Set<number>();
+    const chats = m.chats.map((chat, i) => {
+      if (legacy) {
+        requireValid(chat.anchor);
+        if (i) discussions.create('原对话 ' + (i + 1));
+        else discussions.rename(discussions.current, '原对话 1');
+      }
+      return { ...chat, room: legacy ? i : chat.room };
+    });
+    for (const { anchor, history, input, proposal, mode, room } of chats.reverse()) {
+      requireValid(Number.isSafeInteger(room) && discussions.rooms[room!]);
+      const target = anchor ? resolve(anchor) : undefined;
+      if (legacy && sameTarget(target, selection)) active = room!;
       requireValid(
         isText(input, 1500) && isText(proposal, 12000) && isMode(mode) && Array.isArray(history),
       );
-      requireValid(!discussions.find(target));
-      const turns = history.map(({ question, answer, mode }) => {
-        requireValid(isText(question, 1500) && isText(answer, 12000) && isMode(mode));
-        return { question, answer, mode };
+      requireValid(target || (mode === 'discuss' && !proposal && anchor === undefined));
+      const chat = discussions.rooms[room!];
+      requireValid(!discussions.find(target, chat));
+      let last = 0;
+      const turns = history.map(({ question, answer, mode, order, sources }) => {
+        requireValid(
+          isText(question, 1500) &&
+            isText(answer, 12000) &&
+            isMode(mode) &&
+            (target || mode === 'discuss'),
+        );
+        if (legacy) order = discussions.nextOrder();
+        requireValid(
+          order !== undefined &&
+            Number.isSafeInteger(order) &&
+            order > last &&
+            order < Number.MAX_SAFE_INTEGER / 2 &&
+            !orders.has(order),
+        );
+        orders.add(order);
+        last = order;
+        requireValid(
+          sources === undefined ||
+            (Array.isArray(sources) &&
+              sources.length <= MAX_CLIPS &&
+              sources.every((s) => isText(s, 290))),
+        );
+        return { question, answer, mode, order, sources };
       });
       discussions
-        .open(target)
-        .update({ history: turns, input, proposal, mode: target.block.readonly ? 'discuss' : mode });
+        .open(target, false, chat)
+        .update({
+          history: turns,
+          input,
+          proposal,
+          mode: !target || target.block.readonly ? 'discuss' : mode,
+        });
     }
+    discussions.select(discussions.rooms[active]);
     return { book, discussions, notes, selection, place: m.place };
   } catch {
     throw Error(invalid);
@@ -176,20 +248,30 @@ export function saveSession({ book, notes, discussions, selection, place }: Sess
     return [{ index, before, after }];
   });
   const data: SavedSession = {
-    version: 1,
+    version: 2,
+    rooms: discussions.rooms.map((r) => r.name),
+    activeRoom: discussions.rooms.indexOf(discussions.current),
+    library: discussions.library,
     name: file.name.replace(/[/\\\x00-\x1f]/gu, '_'),
     edits,
     place,
     selection: selection ? anchor(selection) : undefined,
     notes: notes.map((n) => ({ anchor: anchor(n.target), body: n.body })),
     chats: discussions.records.map((entry) => {
-      const t = entry.target!;
+      const t = entry.target;
       const { history, mode, input, proposal, isExample } = entry.data;
-      return { anchor: anchor(t), history, mode, input, proposal: isExample ? '' : proposal };
+      return {
+        room: discussions.rooms.indexOf(entry.room),
+        anchor: t ? anchor(t) : undefined,
+        history,
+        mode,
+        input,
+        proposal: isExample ? '' : proposal,
+      };
     }),
   };
   const manifest = strToU8(JSON.stringify(data));
-  if (manifest.length > MAX_META) throw Error('笔记和对话等工作记录超过 8 MB。请先导出普通副本和笔记。');
+  if (manifest.length > MAX_META) throw Error('文献、笔记和对话等工作记录超过 8 MB。请先移除部分文献。');
   return zipSync(
     { 'workspace.json': manifest, ['source.' + file.format]: file.export(file.blocks, false) },
     { level: 0 },
