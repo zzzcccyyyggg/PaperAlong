@@ -254,3 +254,39 @@ dialog:has(.projects) {
     padding-inline: 6px;
   }
 }
+
+.import-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--sage);
+  color: var(--green);
+  border-radius: 10px;
+}
+.import-file strong {
+  min-width: 0;
+  font-weight: 500;
+}
+.import-file span {
+  margin-left: auto;
+  font-size: 12px;
+}
+.import-paper .hint {
+  margin-top: 8px;
+}
+.import-paper .project-buttons button {
+  min-height: 42px;
+}
+@media (max-width: 420px) {
+  .import-paper .project-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .import-paper .project-buttons button {
+    padding-inline: 4px;
+    font-size: 13px;
+    gap: 4px;
+  }
+}

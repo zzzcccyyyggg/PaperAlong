@@ -130,12 +130,22 @@
   height: 20px;
 }
 
+.welcome-types {
+  color: var(--body-ink);
+  font-size: 13px;
+  margin-top: 12px;
+}
+@media (max-width: 750px), (pointer: coarse) {
+  .welcome-types span {
+    display: none;
+  }
+}
 .welcome-sample {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   color: var(--green);
-  margin: 15px 0 0 -8px;
+  margin: 6px 0 0 -8px;
   font-size: 14px;
 }
 

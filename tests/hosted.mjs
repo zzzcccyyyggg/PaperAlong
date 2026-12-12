@@ -233,8 +233,41 @@ try {
   await click(other, '退出登录');
   await other.getByRole('link', { name: '登录', exact: true }).waitFor();
   assert.ok(host.calls.some((c) => c.path === '/v1/logout'));
-  assert.deepEqual(errors, []);
   console.log('✓ direct same-browser account switch and remote logout');
+
+  // Bob has an empty library. Re-selecting the same file after cancel must work.
+  await other.getByRole('link', { name: '登录', exact: true }).click();
+  await other.locator('fieldset:enabled .home-account').waitFor();
+  let uploads = 0;
+  other.on('request', (r) => {
+    if (r.method() === 'POST' && r.url() === origin + '/api/projects') uploads++;
+  });
+  const dialog = other.getByRole('dialog', { name: '导入论文', exact: true });
+  async function selectPaper() {
+    const chooser = other.waitForEvent('filechooser');
+    await click(other, '导入论文');
+    await (await chooser).setFiles('public/canopy.docx');
+    await dialog.waitFor();
+  }
+  await selectPaper();
+  const projectName = dialog.getByLabel('项目名称');
+  assert.equal(await projectName.inputValue(), 'canopy');
+  await dialog.getByRole('button', { name: '仅在本机打开' }).waitFor();
+  await click(dialog, '关闭');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(uploads, 0);
+  await selectPaper();
+  const imported = '导入的绿荫论文';
+  await projectName.fill(imported);
+  await click(dialog, '保存到云端');
+  await saved(other);
+  await other.locator('.paper .line').nth(4).waitFor();
+  assert.equal(uploads, 1);
+  await click(other, '我的项目');
+  await other.locator('.project-open').getByText(imported, { exact: true }).waitFor();
+  assert.equal(calls().length, 2);
+  assert.deepEqual(errors, []);
+  console.log('✓ cancelled Word import stayed local, confirmed import synced without a model call');
 } catch (e) {
   for (const p of [desk, phone])
     if (p) {

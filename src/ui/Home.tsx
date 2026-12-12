@@ -152,7 +152,8 @@ export function Home({
     } else if (lead) enter(lead, focus);
   }
   // An existing library should never flash the introduction while its list loads.
-  const welcome = account.enabled && !current && (!user || (user.used === 0 && !projects.length && !error));
+  const welcome =
+    account.enabled && !current && (!user || (user.used === 0 && !projects.length && !error));
   const content = (
     <section
       className={welcome ? 'project-home home-welcome' : 'project-home'}
@@ -231,11 +232,11 @@ export function Home({
             <div className="home-heading">
               <h1>{user ? '我的论文' : '论文工作台'}</h1>
               <div className="home-actions">
-                <button className="outline-btn" onClick={local}>
+                <button className="main-btn" onClick={local}>
                   <FolderOpen />
-                  打开本机文件
+                  导入论文
                 </button>
-                <button className="main-btn" onClick={create}>
+                <button className="outline-btn" onClick={create}>
                   <FilePlus2 />
                   新建论文
                 </button>
@@ -447,7 +448,7 @@ export function Home({
                       {busy ? (
                         '正在读取项目…'
                       ) : !projects.length ? (
-                        '还没有云端项目。新建论文，或将本机文稿保存到云端。'
+                        '还没有云端项目。可以导入已有论文，也可以从空白页开始。'
                       ) : (
                         <>
                           没有匹配的项目

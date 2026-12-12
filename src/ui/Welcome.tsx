@@ -130,12 +130,15 @@ export function Welcome({ create, local, sample, error, children }: Props) {
               逐句对照修改建议，每一处取舍都由你决定。
             </p>
             <div className="welcome-actions">
-              <button className="main-btn" onClick={create}>
+              <button className="main-btn" onClick={local}>
+                <FolderOpen /> 导入论文
+              </button>
+              <button className="outline-btn" onClick={create}>
                 <FilePlus2 /> 新建论文
               </button>
-              <button className="outline-btn" onClick={local}>
-                <FolderOpen /> 打开本机文件
-              </button>
+            </div>
+            <div className="welcome-types">
+              支持 .docx、.tex 和 .paperalong<span>，也可直接拖入</span>
             </div>
             <div className="welcome-sample">
               <button onClick={sample}>
@@ -162,7 +165,7 @@ export function Welcome({ create, local, sample, error, children }: Props) {
           {[
             [
               '不登录可以先试试吗？',
-              '可以。试读示例稿、新建论文或打开本机文件都无需登录。本机文稿请在离开前保存为 .paperalong 工作稿，下次打开就能接着改。',
+              '可以。导入论文、新建论文和试读示例稿都无需登录。本机文稿请在离开前保存为 .paperalong 工作稿，下次打开就能接着改。',
             ],
             [
               '可以打开哪些文件？',

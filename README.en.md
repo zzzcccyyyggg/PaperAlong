@@ -42,6 +42,8 @@ Select a phrase in the reading view and choose **问 AI**, **润色** or **扩�
 
 ## Start a paper and sync a project
 
+Choose **导入论文** to open a DOCX, single UTF-8 TeX file or .paperalong workspace. You can also drop a file onto the page. Guests open it locally. Signed-in authors can choose **仅在本机打开** for local editing or **保存到云端** to create a separate synced project, even if a project has the same name. Importing does not call a model. PDFs belong in the reference library.
+
 Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. Use **加段** or the plus icon after selecting a writable paragraph, or add text at the end. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
 
 Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
@@ -93,7 +95,7 @@ On a phone use a browser that can open local HTML files or host the app behind a
 
 ![Compare changes with the original document](docs/changes.png)
 
-For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **导入论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
 
 ## Work with sources
 

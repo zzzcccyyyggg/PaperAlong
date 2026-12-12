@@ -81,6 +81,7 @@ import { WritingDrafts, type WritingDraft } from './workspace/drafts';
 import { account, getProject, listProjects, type Account, type Binding } from './workspace/projects';
 import { Projects, type OpenDocument } from './ui/Projects';
 import { useCloud, labels } from './ui/useCloud';
+import { ImportPaper, type ImportCandidate } from './ui/ImportPaper';
 import { NewPaper, AddText } from './ui/Compose';
 import './ui/projects.css';
 import type { Focus } from './ui/Home';
@@ -132,6 +133,7 @@ function App() {
     focus?: Focus;
   }>();
   const [profile, setProfile] = useState<Account>({ enabled: false, user: null, registration: false });
+  const [candidate, setCandidate] = useState<ImportCandidate>();
   const [newFromHome, setNewFromHome] = useState(false);
   const beforeSwitch = useRef<() => Promise<boolean>>(async () => true);
   const [loading, setLoading] = useState('');
@@ -142,6 +144,7 @@ function App() {
   const pending = useRef<() => boolean>(() => false);
   const discarded = useCallback(() => pending.current(), []);
   const show: OpenDocument = (session, binding, fresh = false, focus) => {
+    setCandidate(undefined);
     setNewFromHome(false);
     pending.current = () => false;
     beforeSwitch.current = async () => true;
@@ -177,12 +180,18 @@ function App() {
     beforeSwitch.current = async () => true;
     setDoc(undefined);
     setLoading('');
+    setCandidate(undefined);
     setNewFromHome(false);
     try {
       sessionStorage.removeItem(tabKey);
     } catch {
       /* optional tab memory */
     }
+  }
+  function openLocal(session: Session, name: string, demo: boolean) {
+    setCandidate(undefined);
+    pending.current = () => false;
+    setDoc({ session, restored: isPackage(name), demo, key: ++serial.current });
   }
   async function load(file?: File, boot = false) {
     if (!(await beforeSwitch.current())) return;
@@ -226,10 +235,10 @@ function App() {
             return r.arrayBuffer();
           });
       const session = await openSession(name, new Uint8Array(data));
-      if (key === serial.current) {
-        pending.current = () => false;
-        setDoc({ session, restored: isPackage(name), demo: !file, key });
-      }
+      if (key !== serial.current) return;
+      if (file && profile.user) {
+        setCandidate({ fileName: name, session, user: profile.user });
+      } else openLocal(session, name, !file);
     } catch (e) {
       if (key === serial.current) showError(errorText(e));
     } finally {
@@ -255,8 +264,10 @@ function App() {
       <main
         onDrop={(e) => {
           e.preventDefault();
-          const f = e.dataTransfer.files[0];
-          if (f && !document.querySelector('dialog[open]')) void load(f);
+          if (document.querySelector('dialog[open]')) return;
+          const files = e.dataTransfer.files;
+          if (files.length > 1) showError('一次只能导入一篇论文，请选择一个文件。');
+          else if (files[0]) void load(files[0]);
         }}
       >
         <MobileViewport />
@@ -324,10 +335,18 @@ function App() {
             <SiteMark width={52} />
             {!loading && (
               <button className="main-btn" onClick={() => fileInput.current?.click()}>
-                打开论文
+                导入论文
               </button>
             )}
           </div>
+        )}
+        {candidate && (
+          <ImportPaper
+            candidate={candidate}
+            open={show}
+            local={() => openLocal(candidate.session, candidate.fileName, false)}
+            close={() => setCandidate(undefined)}
+          />
         )}
         {loading && (
           <div className="busy" role="status">
@@ -1050,9 +1069,9 @@ function Workspace({
             <FilePlus2 />
             <span>新建</span>
           </button>
-          <button onClick={open} title="打开论文或工作稿 (Ctrl+O)" aria-label="打开论文">
+          <button onClick={open} title="导入论文或工作稿 (Ctrl+O)" aria-label="导入论文">
             <FolderOpen />
-            <span>打开论文</span>
+            <span>导入论文</span>
           </button>
           <i />
           <button
@@ -1738,7 +1757,7 @@ function Workspace({
                 <ChevronRight />
               </button>
               <p>
-                下次用「打开论文」载入 .paperalong
+                下次用「导入论文」载入 .paperalong
                 文件，继续上次的进度。含原件、修改、笔记、对话、写作草稿和文献提取的文字。重开后需重新勾选摘录。文件未加密，请勿作为论文发送。
               </p>
             </div>
