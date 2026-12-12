@@ -6,10 +6,13 @@ import {
   useRef,
   useState,
   useMemo,
+  useSyncExternalStore,
   type CSSProperties,
 } from 'react';
 import {
   ArrowDownToLine,
+  LayoutGrid,
+  BookmarkCheck,
   BookOpen,
   Check,
   ChevronDown,
@@ -74,10 +77,16 @@ import { Projects, type OpenDocument } from './ui/Projects';
 import { useCloud, labels } from './ui/useCloud';
 import { NewPaper, AddText } from './ui/Compose';
 import './ui/projects.css';
+import type { Focus } from './ui/Home';
+import { Resume } from './ui/Resume';
+import { resumeItems, type ResumeItem } from './workspace/resume';
+import { PaperSearch } from './ui/PaperSearch';
+import './ui/workbench.css';
 
 type Panel = 'assistant' | 'notes' | 'records';
 type Modal =
   | 'projects'
+  | 'resume'
   | 'new'
   | 'insert'
   | 'writer'
@@ -109,8 +118,10 @@ function App() {
     key: number;
     binding?: Binding;
     fresh?: boolean;
+    focus?: Focus;
   }>();
   const [profile, setProfile] = useState<Account>({ enabled: false, user: null, registration: false });
+  const [newFromHome, setNewFromHome] = useState(false);
   const beforeSwitch = useRef<() => Promise<boolean>>(async () => true);
   const [loading, setLoading] = useState('');
   const [error, showError] = useState('');
@@ -119,12 +130,13 @@ function App() {
   const serial = useRef(0);
   const pending = useRef<() => boolean>(() => false);
   const discarded = useCallback(() => pending.current(), []);
-  const show: OpenDocument = (session, binding, fresh = false) => {
+  const show: OpenDocument = (session, binding, fresh = false, focus) => {
+    setNewFromHome(false);
     pending.current = () => false;
     beforeSwitch.current = async () => true;
     setLoading('');
     showError('');
-    setDoc({ session, binding, fresh, demo: false, restored: !fresh, key: ++serial.current });
+    setDoc({ session, binding, fresh, focus, demo: false, restored: !fresh, key: ++serial.current });
   };
   useEffect(() => {
     function warn(e: BeforeUnloadEvent) {
@@ -136,32 +148,62 @@ function App() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [discarded]);
-  async function load(file?: File, reset = false, boot = false) {
-    if (!reset && !(await beforeSwitch.current())) return;
-    if (reset) setDoc(undefined);
+  // A reload stays with the active manuscript. A fresh visit always starts
+  // at the project index and never downloads someone else's recent paper.
+  const tabKey = 'paperalong.active';
+  useLayoutEffect(() => {
+    if (!doc) return;
+    try {
+      if (doc.binding) sessionStorage.setItem(tabKey, doc.binding.project.id);
+      else sessionStorage.removeItem(tabKey);
+    } catch {
+      /* Session storage can be unavailable for local files. */
+    }
+  }, [doc]);
+  function leaveProject() {
+    ++serial.current;
+    pending.current = () => false;
+    beforeSwitch.current = async () => true;
+    setDoc(undefined);
+    setLoading('');
+    setNewFromHome(false);
+    try {
+      sessionStorage.removeItem(tabKey);
+    } catch {
+      /* optional tab memory */
+    }
+  }
+  async function load(file?: File, boot = false) {
+    if (!(await beforeSwitch.current())) return;
     const key = ++serial.current;
-    setLoading(file ? '正在打开论文…' : '正在打开示例稿…');
+    setLoading(file ? '正在打开论文…' : boot ? '正在加载工作台…' : '正在打开示例稿…');
     showError('');
     try {
       if (boot && location.protocol !== 'file:') {
-        let signed = false;
-        try {
-          const a = await account();
-          signed = !!a.user;
+        const a = await account().catch(() => undefined);
+        if (key !== serial.current) return;
+        if (a?.enabled) {
           setProfile(a);
-          if (a.user && key === serial.current) {
+          let id: string | null = null;
+          try {
+            const navigation = performance.getEntriesByType('navigation')[0] as
+              | PerformanceNavigationTiming
+              | undefined;
+            if (navigation?.type === 'reload') id = sessionStorage.getItem(tabKey);
+          } catch {
+            /* No tab memory. */
+          }
+          if (a.user && id) {
             const owner = a.user.username;
             const { projects } = await listProjects(owner);
-            if (projects.length) {
-              setLoading('正在恢复最近的项目…');
-              const data = await getProject(owner, projects[0]);
+            const current = projects.find((p) => p.id === id);
+            if (current && key === serial.current) {
+              setLoading('正在恢复当前项目…');
+              const data = await getProject(owner, current);
               if (key === serial.current) show(data.session, data.binding);
-              return;
             }
           }
-        } catch {
-          // Older self-hosted builds and static hosts have no account API.
-          if (key === serial.current && signed) showError('项目未能打开，请在「我的项目」里重试。');
+          return;
         }
       }
       if (file) checkFile(file.name, file.size);
@@ -184,7 +226,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void load(undefined, false, true);
+    void load(undefined, true);
     if (location.protocol !== 'file:')
       void fetch('/api/status')
         .then((r) => r.json())
@@ -228,13 +270,36 @@ function App() {
           setProfile={setProfile}
           initial={doc.binding}
           fresh={!!doc.fresh}
+          initialFocus={doc.focus}
           show={show}
           beforeSwitch={beforeSwitch}
-          reset={() => void load(undefined, true)}
+          reset={leaveProject}
           open={() => fileInput.current?.click()}
           sample={() => void load()}
           pending={pending}
         />
+      ) : profile.enabled && !loading ? (
+        <>
+          <Projects
+            account={profile}
+            setAccount={setProfile}
+            prepare={async () => true}
+            open={show}
+            local={() => fileInput.current?.click()}
+            sample={() => void load()}
+            create={() => setNewFromHome(true)}
+            reset={leaveProject}
+            close={() => {}}
+          />
+          {newFromHome && (
+            <NewPaper
+              user={profile.user}
+              prepare={async () => true}
+              open={show}
+              close={() => setNewFromHome(false)}
+            />
+          )}
+        </>
       ) : (
         <div className="splash">
           <img src="/mark.svg" width={52} alt="" />
@@ -276,7 +341,9 @@ function Workspace({
   show,
   reset,
   fresh,
+  initialFocus,
 }: {
+  initialFocus?: Focus;
   beforeSwitch: { current: () => Promise<boolean> };
   profile: Account;
   setProfile: (value: Account) => void;
@@ -293,6 +360,7 @@ function Workspace({
   pending: { current: () => boolean };
 }) {
   const { book, discussions } = session;
+  const discussionRevision = useSyncExternalStore(discussions.subscribe, discussions.revision);
   const [drafts] = useState(() => session.drafts ?? new WritingDrafts());
   const [, refreshDrafts] = useState(0);
   const [handoff, setHandoff] = useState<{ draft: WritingDraft; room: number }>();
@@ -307,6 +375,7 @@ function Workspace({
   useEffect(() => {
     if (!right || tab !== 'assistant') setHandoff(undefined);
   }, [right, tab]);
+  const [resumeFilter, setResumeFilter] = useState<Focus>();
   const [modal, setModal] = useState<Modal>(fresh && book.blocks.length === 1 ? 'insert' : null);
   const [composition, setComposition] = useState(() =>
     session.composition
@@ -356,13 +425,20 @@ function Workspace({
   useLayoutEffect(() => {
     discussions.accountName = initial?.owner ?? profile.user?.username;
   }, [discussions, profile.user, initial]);
-  function capture(): Session {
-    remember();
+  function liveSession(): Session {
     const append = composition?.value
       ? { index: book.blocks.indexOf(book.get(composition.id)), value: composition.value }
       : undefined;
     return { book, notes, selection, discussions, drafts, place: place.current, composition: append };
   }
+  function capture(): Session {
+    remember();
+    return liveSession();
+  }
+  const items = useMemo(
+    () => resumeItems(liveSession()),
+    [version, selection, notes, composition, discussionRevision, drafts.revision],
+  );
   const queue = useCloud(initial, capture, (user) => setProfile({ ...profile, user }));
   const state = queue?.state;
   const status = state ? labels[state.phase] : undefined;
@@ -573,6 +649,47 @@ function Workspace({
     if (isMobile()) setRight(false);
     setModal('writer');
   }
+  function transferSuggestion(text: string) {
+    if (!selection || current?.readonly || selection.original.length > MAX_SELECTION * 2) return;
+    const existing = drafts.find(selection);
+    if (
+      existing &&
+      existing.value !== text &&
+      !confirm('该选文已有一份草稿。用这条建议替换草稿？正文会保持原样。')
+    )
+      return;
+    if (!existing || existing.value !== text)
+      keepDraft({ target: selection, value: text, start: text.length, end: text.length });
+    write(selection);
+  }
+  function pickResume(item: ResumeItem) {
+    setModal(null);
+    if (innerWidth <= 1090) setLeft(false);
+    if (item.kind === 'draft') write(item.target);
+    else if (item.kind === 'composition') startInsertion();
+    else if (item.kind === 'proposal') {
+      discussions.select(item.entry.room);
+      setHandoff(undefined);
+      locateRecord(item.target, true);
+    } else locateNote(item.note);
+  }
+  function resume(focus?: Focus) {
+    if (focus) {
+      const matches = items.filter((i) =>
+        focus === 'proposal' ? i.kind === 'proposal' : i.kind === 'draft' || i.kind === 'composition',
+      );
+      if (matches.length === 1) {
+        pickResume(matches[0]);
+        return;
+      }
+      if (!matches.length) focus = undefined;
+    }
+    setResumeFilter(focus);
+    setModal('resume');
+  }
+  useEffect(() => {
+    if (initialFocus) resume(initialFocus);
+  }, []);
   function cancelInline() {
     if (queue && selection) {
       drafts.remove(selection);
@@ -765,7 +882,21 @@ function Workspace({
         if (isMobile()) setRight(false);
         if (innerWidth <= 1090) setLeft(false);
       }
+      if (e.altKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        resume();
+        return;
+      }
       if (!e.ctrlKey && !e.metaKey) return;
+      if (e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setLeft(true);
+        if (isMobile()) setRight(false);
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLInputElement>('.paper-query input')?.focus(),
+        );
+        return;
+      }
       switch (e.key.toLowerCase()) {
         case 'z':
           e.preventDefault();
@@ -805,7 +936,12 @@ function Workspace({
         >
           <Menu />
         </button>
-        <button className="brand" onClick={sample} title="打开示例论文">
+        <button
+          className="brand"
+          onClick={() => setModal('projects')}
+          title="项目首页"
+          aria-label="返回项目首页"
+        >
           <img src="/mark.svg" width={34} alt="" />
           <span>PaperAlong</span>
         </button>
@@ -890,6 +1026,16 @@ function Workspace({
             <PanelLeft />
           </button>
         </div>
+        <button
+          className="work-resume"
+          aria-label="继续写作"
+          title="继续写作 (Alt + J)"
+          onClick={() => resume()}
+        >
+          <BookmarkCheck />
+          继续写作 <span>{items.length}</span>
+        </button>
+        <PaperSearch blocks={book.blocks} version={version} onPick={(t) => locateRecord(t)} />
         <div className="sections">
           {headings.map((b) => (
             <button
@@ -914,17 +1060,15 @@ function Workspace({
             <Settings2 />
             模型与隐私
           </button>
-          {profile.enabled && (
-            <button
-              onClick={() => {
-                setModal('projects');
-                if (innerWidth <= 1090) setLeft(false);
-              }}
-            >
-              <Cloud />
-              {profile.user ? '我的云端项目' : '登录项目空间'}
-            </button>
-          )}
+          <button
+            onClick={() => {
+              setModal('projects');
+              if (innerWidth <= 1090) setLeft(false);
+            }}
+          >
+            <LayoutGrid />
+            {profile.enabled && !profile.user ? '登录项目空间' : '项目首页'}
+          </button>
           <div className="local">
             <LockKeyhole />
             {queue ? '项目保存在云端' : '原文件留在本机'}
@@ -1100,6 +1244,7 @@ function Workspace({
             handoff={right && tab === 'assistant' ? handoff : undefined}
             onDetach={() => setHandoff(undefined)}
             onWrite={write}
+            onDraft={transferSuggestion}
             model={model}
             sample={sampleProposal}
             discussions={discussions}
@@ -1178,6 +1323,14 @@ function Workspace({
           </section>
         )}
       </aside>
+      {modal === 'resume' && (
+        <Resume
+          items={items}
+          onPick={pickResume}
+          initialFilter={resumeFilter}
+          close={() => setModal(null)}
+        />
+      )}
       {modal === 'projects' && (
         <Projects
           account={profile}
@@ -1185,6 +1338,12 @@ function Workspace({
           queue={queue}
           prepare={prepare}
           capture={capture}
+          currentSession={liveSession()}
+          resume={resume}
+          sample={() => {
+            setModal(null);
+            sample();
+          }}
           open={show}
           local={() => {
             setModal(null);

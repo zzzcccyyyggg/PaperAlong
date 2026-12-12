@@ -4,10 +4,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { makeProjectApi } from '../server/projects.mjs';
-import { compact } from '../src/workspace/projects.ts';
+import { compact, createProject, projectSummary, updateProject } from '../src/workspace/projects.ts';
+import { openSession, saveSession } from '../src/workspace/session.ts';
+import { targetFor } from '../src/document/model.ts';
 
 const credentials = { username: 'Amy研究', password: 'Example-pass123', invite: 'test-invitation' };
 const write = { 'X-PaperAlong': '1', 'Content-Type': 'application/json' };
@@ -48,11 +51,13 @@ async function listen(t: TestContext, directory: string, invite = credentials.in
   const server = createServer(handler);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => {
+  function close() {
+    if (!server.listening) return;
     server.closeAllConnections();
     server.close();
     handler.close();
-  });
+  }
+  t.after(close);
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const url = 'http://127.0.0.1:' + address.port + '/api/';
@@ -72,7 +77,7 @@ async function listen(t: TestContext, directory: string, invite = credentials.in
     assert.match(cookie, /HttpOnly; SameSite=Strict; Max-Age=\d+; Secure/);
     return { request: session(cookie.split(';')[0]), profile: await response.json() };
   }
-  return { register, session, anonymous: session() };
+  return { register, session, anonymous: session(), close };
 }
 
 test('private spaces are opt-in and protect the model and projects once enabled', async (t) => {
@@ -216,4 +221,98 @@ test('restore preserves pre-restore data, autosaves coalesce and history is boun
     Array.from({ length: 21 }, (_, i) => 34 - i),
   );
   await request(path + '/versions/5', undefined, 404);
+});
+
+test('summary headers describe the saved manuscript and count only live work', async (t) => {
+  const s = await openSession('private.tex', strToU8('abc def\nghi'));
+  const { book, discussions, drafts } = s;
+  const target = targetFor(book.blocks[0]);
+  const stale = targetFor({ ...book.blocks[0], text: 'earlier' });
+  for (const t of [target, stale]) {
+    drafts!.save({ target: t, value: 'private', start: 0, end: 0 });
+    discussions.open(t).update({ proposal: 'private' });
+  }
+  s.composition = { index: 0, value: 'private' };
+  s.notes = [{ id: target.block.id, target, body: 'private', quote: target.original }];
+  discussions.open(targetFor(book.blocks[1]), true).update({ input: 'private' });
+  discussions.addReference({ title: 'private.pdf', parts: [{ text: 'private', location: '1' }] });
+  const summary = { format: 'tex', words: 9, drafts: 2, pending: 1, notes: 1, references: 1 };
+  assert.deepEqual(projectSummary(s), summary);
+  const sent: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    const header = new Headers(options.headers).get('x-project-summary');
+    assert.ok(header && header.length <= 256 && !header.includes('private'));
+    sent.push(JSON.parse(header));
+    return Response.json({ project: { id: 'test', revision: 1 } });
+  });
+  const { binding } = await createProject('test', '示例项目', s);
+  s.composition = undefined;
+  drafts!.remove(target);
+  await updateProject(binding, saveSession(s), true, s);
+  assert.deepEqual(sent, [summary, { ...summary, drafts: 0 }]);
+});
+
+test('summary metadata is bounded, versioned, and preserved on rename', async (t) => {
+  const { request } = await (await listen(t, await temp(t))).register();
+  const bytes = strToU8('manuscript contents stay opaque');
+  const summary = { format: 'docx', words: 1000, drafts: 1, pending: 1, notes: 0, references: 2 };
+  const send = (revision: number, value: string) =>
+    upload(bytes, revision, { 'x-project-summary': value });
+  for (const value of [
+    '',
+    'null',
+    '[]',
+    '{',
+    JSON.stringify(summary).replace('{', '{' + ' '.repeat(257)),
+    JSON.stringify({ ...summary, title: 'must not be indexed' }),
+    JSON.stringify({ ...summary, format: 'txt' }),
+    JSON.stringify({ ...summary, drafts: undefined }),
+    JSON.stringify({ ...summary, words: -1 }),
+    JSON.stringify({ ...summary, pending: 1.1 }),
+    JSON.stringify({ ...summary, notes: '1' }),
+    JSON.stringify({ ...summary, references: Number.MAX_SAFE_INTEGER }),
+  ])
+    await request('projects', send(0, value), 400);
+  const { project } = await (await request('projects', send(0, JSON.stringify(summary)), 201)).json();
+  assert.deepEqual(project.summary, summary);
+  const path = 'projects/' + project.id;
+  const rename = await request(path, json({ revision: 1, name: '新名称' }, 'PATCH'));
+  const renamed = await rename.json();
+  assert.deepEqual(renamed.project.summary, summary);
+  assert.deepEqual((await (await request('projects')).json()).projects, [renamed.project]);
+  const next = { ...summary, drafts: 0, words: 1234 };
+  await request(path, send(2, '{'), 400);
+  await request(path, send(2, JSON.stringify(next)));
+  const versions = (await (await request(path + '/versions')).json()).versions;
+  assert.deepEqual(
+    versions.map((v: { summary: unknown }) => v.summary),
+    [next, summary, summary],
+  );
+  const legacy = await (await request(path, upload(bytes, 3))).json();
+  assert.equal('summary' in legacy.project, false);
+});
+
+test('0.5 database upgrades preserve sessions and versions without backfilling old content', async (t) => {
+  const dir = await temp(t);
+  const old = await listen(t, dir);
+  const { request } = await old.register();
+  const { project } = await (await request('projects', upload(strToU8('original')), 201)).json();
+  const login = await old.anonymous('login', json(credentials));
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  old.close();
+
+  // Removing the additional table reproduces the 0.5.0 schema.
+  const db = new DatabaseSync(join(dir, 'paperalong.sqlite'));
+  try {
+    db.exec('DROP TABLE summaries');
+  } finally {
+    db.close();
+  }
+  const resumed = (await listen(t, dir)).session(cookie);
+  const path = 'projects/' + project.id;
+  assert.deepEqual((await (await resumed('projects')).json()).projects, [project]);
+  const summary = { format: 'tex', words: 3, drafts: 0, notes: 0, references: 0, pending: 0 };
+  await resumed(path, upload(strToU8('new'), 1, { 'x-project-summary': JSON.stringify(summary) }));
+  assert.equal(await (await resumed(path + '/versions/1')).text(), 'original');
+  assert.deepEqual((await (await resumed('projects')).json()).projects[0].summary, summary);
 });

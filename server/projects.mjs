@@ -72,6 +72,33 @@ function nameOf(value) {
   return value.trim();
 }
 
+// Optional display metadata only. Never use it to enforce quotas or decide
+// whether the caller has access to a project, and never store the raw header.
+function summaryOf(value) {
+  if (value === undefined) return null;
+  if (typeof value !== 'string' || value.length > 256 || /[^\x20-\x7e]/u.test(value)) throw invalid();
+  let summary;
+  try {
+    summary = JSON.parse(value);
+  } catch {
+    throw invalid();
+  }
+  const counts = ['words', 'drafts', 'notes', 'references', 'pending'];
+  if (
+    !['docx', 'tex'].includes(summary?.format) ||
+    Object.keys(summary).length !== counts.length + 1 ||
+    counts.some(
+      (key) => !Number.isSafeInteger(summary[key]) || summary[key] < 0 || summary[key] > 0x7fffffff,
+    )
+  )
+    throw invalid();
+  return JSON.stringify(summary);
+}
+
+function versionInfo({ summary, ...row }) {
+  return summary === null ? row : { ...row, summary: JSON.parse(summary) };
+}
+
 function decode(value) {
   try {
     return decodeURIComponent(value ?? '');
@@ -110,6 +137,8 @@ function database(directory) {
   const path = join(folder, 'paperalong.sqlite');
   closeSync(openSync(path, 'a', 0o600));
   const db = new DatabaseSync(path);
+  // Add a side table so existing 0.5 versions, project lists and saves keep
+  // working. Old rows have no statistics until a new client saves the project.
   db.exec(`
     PRAGMA foreign_keys=ON;
     PRAGMA secure_delete=ON;
@@ -133,6 +162,11 @@ function database(directory) {
       revision INTEGER NOT NULL, updated INTEGER NOT NULL, size INTEGER NOT NULL, pinned INTEGER NOT NULL,
       first BLOB NOT NULL, middle BLOB, last BLOB, PRIMARY KEY(project, revision)
     );
+    CREATE TABLE IF NOT EXISTS summaries (
+      project TEXT NOT NULL, revision INTEGER NOT NULL, summary TEXT NOT NULL,
+      PRIMARY KEY(project, revision),
+      FOREIGN KEY(project, revision) REFERENCES versions(project, revision) ON DELETE CASCADE
+    );
     CREATE VIEW IF NOT EXISTS latest AS
       SELECT p.username, p.id, p.name, v.revision, v.updated, v.size FROM projects p
       JOIN versions v ON v.project = p.id
@@ -145,7 +179,8 @@ function projectStore(db, quota) {
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
-  const info = 'SELECT id, name, revision, updated, size FROM latest WHERE username = ?';
+  const info = `SELECT l.id, l.name, l.revision, l.updated, l.size, s.summary FROM latest l
+    LEFT JOIN summaries s ON s.project = l.id AND s.revision = l.revision WHERE l.username = ?`;
   function user(username) {
     const { used } = get(
       'SELECT COALESCE(SUM(length(bytes)), 0) used FROM chunks JOIN projects ON project = id WHERE username = ?',
@@ -156,7 +191,7 @@ function projectStore(db, quota) {
   function lookup(username, id) {
     const project = get(info + ' AND id = ?', username, id);
     if (!project) throw missing();
-    return project;
+    return versionInfo(project);
   }
   function storeParts(id, expected, bytes, copySource) {
     function put(chunk) {
@@ -193,7 +228,7 @@ function projectStore(db, quota) {
     if (!prior || prior.pos !== from || prior.len !== length) throw invalid();
     return [total, put(bytes.subarray(0, to)), prior.middle, put(bytes.subarray(to))];
   }
-  function mutate(username, id, expected, { name, bytes, checkpoint, remove, copySource }) {
+  function mutate(username, id, expected, { name, bytes, checkpoint, remove, copySource, summary }) {
     // Check ownership, compare the revision, store data, prune versions and
     // account for quota in a single write transaction, with no async gaps.
     db.exec('BEGIN IMMEDIATE');
@@ -214,7 +249,10 @@ function projectStore(db, quota) {
           db.exec('COMMIT');
           return { user: account };
         }
-        if (name) run('UPDATE projects SET name = ? WHERE id = ?', name, id);
+        if (name) {
+          run('UPDATE projects SET name = ? WHERE id = ?', name, id);
+          if (current.summary) summary = JSON.stringify(current.summary);
+        }
       }
 
       const now = Date.now();
@@ -249,6 +287,7 @@ function projectStore(db, quota) {
           expected,
         );
       }
+      if (summary) run('INSERT INTO summaries VALUES (?,?,?)', id, expected + 1, summary);
       // Keep the last autosave as well as pins, with at most 20 older versions.
       run('DELETE FROM versions WHERE project = ? AND pinned = 0 AND revision < ?', id, expected);
       run(
@@ -278,15 +317,19 @@ function projectStore(db, quota) {
     user,
     mutate,
     index(username) {
-      return { projects: all(info + ' ORDER BY updated DESC, id', username), user: user(username) };
+      return {
+        projects: all(info + ' ORDER BY updated DESC, id', username).map(versionInfo),
+        user: user(username),
+      };
     },
     versions(username, id) {
       lookup(username, id);
       return {
         versions: all(
-          'SELECT revision, updated, size FROM versions WHERE project = ? ORDER BY revision DESC',
+          `SELECT revision, updated, size, summary FROM versions LEFT JOIN summaries USING(project, revision)
+           WHERE project = ? ORDER BY revision DESC`,
           id,
-        ),
+        ).map(versionInfo),
       };
     },
     load(username, id, revision) {
@@ -465,6 +508,7 @@ export function makeProjectApi(api, env = process.env) {
     if ((method === 'POST' && !id) || (method === 'PUT' && id)) {
       if (uploads >= 4) throw new Problem(429, '保存请求较多，请稍后再试。');
       const name = id ? undefined : nameOf(decode(req.headers['x-project-name']));
+      const summary = summaryOf(req.headers['x-project-summary']);
       const expected = Number(req.headers['x-project-revision']);
       if (id && (!Number.isSafeInteger(expected) || expected < 1)) throw invalid();
       uploads++;
@@ -473,6 +517,7 @@ export function makeProjectApi(api, env = process.env) {
         auth.requireUser(req);
         const result = projects.mutate(username, id, expected, {
           name,
+          summary,
           bytes,
           checkpoint: req.headers['x-checkpoint'] === '1',
           copySource: req.headers['x-copy-source'],

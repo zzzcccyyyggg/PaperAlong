@@ -10,6 +10,8 @@ import {
   MessageCircle,
   PencilLine,
   Sparkles,
+  Search,
+  Eye,
   Square,
   TextQuote,
   X,
@@ -17,6 +19,8 @@ import {
 import { checkCandidate, displayText, MAX_SELECTION, type Target } from '../document/model';
 import { combinePieces, suggestionPieces } from '../document/suggestions';
 import { Comparison, Dialog } from './shared';
+import { RequestPreview, ThreadFinder } from './AssistantTools';
+import './assistant.css';
 
 import { surrounding } from '../document/context';
 import { ConversationBar } from './ConversationBar';
@@ -36,6 +40,7 @@ type Props = CitationTools & {
   model?: string;
   discussions: Discussions;
   onApply: (s: string) => void;
+  onDraft: (text: string) => void;
   onSetup: () => void;
   onLocate: () => void;
   onReturn: (t: Target) => void;
@@ -132,6 +137,7 @@ function Conversation({
   discussions,
   blocks,
   onApply,
+  onDraft,
   onCite,
   onBibliography,
   onSetup,
@@ -149,6 +155,9 @@ function Conversation({
   const timeline = discussions.timeline();
   const { clips } = discussions.current;
   const [preview, setPreview] = useState(false);
+  const [inspect, setInspect] = useState(false);
+  const [search, setSearch] = useState(false);
+  const [quick, setQuick] = useState('');
   const [library, setLibrary] = useState<'browse' | 'preview'>();
   const active = discussions.find(target);
   const draft = useMemo(
@@ -157,7 +166,10 @@ function Conversation({
   );
   const { proposal: priorProposal, isExample, input, mode, busy, problem } = draft.data;
   const proposal = attached ? '' : priorProposal;
-  const setInput = (input: string) => draft.update({ input });
+  const setInput = (input: string) => {
+    setQuick('');
+    draft.update({ input });
+  };
   const setMode = (mode: Mode) => draft.update({ mode });
   const [include, setInclude] = useState(false);
   const context = useMemo(
@@ -177,9 +189,28 @@ function Conversation({
   const composer = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = list.current;
-    if (el && (timeline.length || busy || problem || attached)) el.scrollTop = el.scrollHeight;
+    if (el && (timeline.length || busy || problem || attached || proposal))
+      el.scrollTop = el.scrollHeight;
   }, [timeline.length, busy, problem, proposal, attached]);
 
+  function jump(index: number) {
+    setSearch(false);
+    const turn = list.current?.querySelectorAll<HTMLElement>('.turn')[index];
+    if (!turn) return;
+    const details = turn.querySelector('details');
+    if (details) details.open = true;
+    requestAnimationFrame(() => {
+      turn.focus({ preventScroll: true });
+      turn.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+  }
+  function preset(mode: Mode, input: string) {
+    // Replacing a preset is safe only until the user types their own text.
+    if (draft.data.input && draft.data.input !== quick) return;
+    draft.update({ mode, input });
+    setQuick(input);
+    composer.current?.focus();
+  }
   function submit() {
     if (!input.trim() || busy) return;
     if (!model) return onSetup();
@@ -190,7 +221,38 @@ function Conversation({
   const notice = target && proposal ? checkCandidate(target, proposal) : '';
   return (
     <>
-      <ConversationBar discussions={discussions} openLibrary={() => setLibrary('browse')} />
+      <div className="assistant-nav">
+        <ConversationBar discussions={discussions} openLibrary={() => setLibrary('browse')} />
+        {!!timeline.length && (
+          <button
+            className="finder-toggle"
+            title="查找对话"
+            aria-label="查找对话"
+            onClick={() => setSearch(true)}
+          >
+            <Search />
+          </button>
+        )}
+      </div>
+      {search && (
+        <ThreadFinder
+          name={discussions.current.name}
+          timeline={timeline}
+          target={target}
+          close={() => setSearch(false)}
+          jump={jump}
+        />
+      )}
+      {inspect && (
+        <RequestPreview
+          name={discussions.current.name}
+          timeline={timeline}
+          draft={draft}
+          context={include ? context : undefined}
+          writing={attached?.value}
+          close={() => setInspect(false)}
+        />
+      )}
       {library && (
         <Library
           discussions={discussions}
@@ -222,7 +284,7 @@ function Conversation({
           const stale = anchor && !blocks.includes(anchor.block);
           const text = anchor ? displayText(anchor, answer) : answer;
           return (
-            <div className="turn" key={order ?? i}>
+            <div className="turn" tabIndex={-1} key={order ?? i}>
               {anchor && (
                 <button
                   className="turn-quote"
@@ -355,6 +417,17 @@ function Conversation({
               </button>
               <button
                 className="outline-btn"
+                disabled={!!notice || busy || proposal === target.original}
+                title="带入专注写作，正文保持原样"
+                onClick={() => {
+                  if (isExample && !active) draft.update({});
+                  onDraft(proposal);
+                }}
+              >
+                带入写作
+              </button>
+              <button
+                className="keep-source"
                 disabled={busy}
                 onClick={() => {
                   draft.update({ isExample: false, problem: '', proposal: '' });
@@ -420,38 +493,26 @@ function Conversation({
             </button>
           </div>
         )}
-        {target && !busy && !include && !clips.length && !attached && (
+        {target && !busy && !include && !clips.length && !attached && (!input || input === quick) && (
           <div className="shortcuts">
             {!target.block.readonly && (
               <>
-                <button
-                  onClick={() => {
-                    setMode('revise');
-                    setInput('用更严谨的学术语言润色，保留数据和原意。');
-                    composer.current?.focus();
-                  }}
-                >
+                <button onClick={() => preset('revise', '用更严谨的学术语言润色，保留数据和原意。')}>
                   学术润色
                 </button>
-                <button
-                  onClick={() => {
-                    setMode('revise');
-                    setInput('精简表述，保留关键结论。');
-                    composer.current?.focus();
-                  }}
-                >
-                  精简
-                </button>
+                <button onClick={() => preset('revise', '精简表述，保留关键结论。')}>精简</button>
               </>
             )}
+            <button onClick={() => preset('discuss', '这段话的逻辑和证据是否充分？')}>检查逻辑</button>
             <button
-              onClick={() => {
-                setMode('discuss');
-                setInput('这段话的逻辑和证据是否充分？');
-                composer.current?.focus();
-              }}
+              onClick={() =>
+                preset(
+                  'discuss',
+                  '请逐项核对这段话的证据。标明所用文献和位置，指出依据不足或缺少出处的表述。',
+                )
+              }
             >
-              检查逻辑
+              核对证据
             </button>
           </div>
         )}
@@ -571,12 +632,30 @@ function Conversation({
             )}
           </div>
         </form>
-        <button className="api-hint" onClick={onSetup} title="模型与隐私">
-          <span className={model ? 'dot online' : 'dot'} />
-          <span>{model || '本地模式'}</span>
-          {model ? (include ? '· 本轮附带前后文' : '· 仅沿用本对话最近四轮') : '· 查看模型接入方式'}{' '}
-          <ChevronDown />
-        </button>
+        <div className="composer-foot">
+          <button className="api-hint" onClick={onSetup} title="模型与隐私">
+            <span className={model ? 'dot online' : 'dot'} />
+            <span>{model || '本地模式'}</span>
+            {!model && '· 查看模型接入方式'}
+            <ChevronDown />
+          </button>
+          {model && !busy && (
+            <button
+              className="inspect-request"
+              aria-label="发送预览"
+              title="查看将发送的内容"
+              onClick={() => setInspect(true)}
+            >
+              <Eye />
+              <span>
+                {target ? '选文' : '提问'}
+                {attached ? ' + 草稿' : proposal ? ' + 建议' : ''}
+                {include ? ' + 前后文' : ''}
+              </span>
+              发送预览
+            </button>
+          )}
+        </div>
       </div>
       {choosing && target && (
         <Dialog title="选择要采纳的改动" close={() => setChoosing(false)}>

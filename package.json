@@ -1,6 +1,6 @@
 {
   "name": "paperalong",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "Read, discuss and revise Word and LaTeX papers on desktop and mobile.",

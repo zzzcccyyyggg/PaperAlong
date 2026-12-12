@@ -34,12 +34,13 @@ async function capture(p, name) {
     await p.screenshot({ path: join(process.env.PAPERALONG_SCREENSHOTS, name + '.png') });
 }
 async function load(phone = false) {
-  const p = await browser.newPage({
+  const ctx = await browser.newContext({
     viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 920 },
     hasTouch: phone,
     isMobile: phone,
   });
-  p.setDefaultTimeout(14000);
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(18000);
   p.on('pageerror', (e) => {
     console.error(e.message);
     errors.push(e.message);
@@ -50,24 +51,24 @@ async function load(phone = false) {
   });
   p.on('dialog', (d) => d.accept());
   await p.goto(origin);
-  await button(p, '我的项目').waitFor();
+  await p.locator('.project-home').waitFor();
   return p;
 }
 async function sign(p, register) {
-  await click(p, '我的项目');
-  if (register) await click(p, '注册账号');
+  await click(p, register ? '注册账号' : '登录');
   await p.getByLabel('用户名').fill('同砚作者');
   await p.getByLabel('密码').fill(password);
   if (register) await p.getByLabel('邀请码').fill(invite);
-  await click(p, register ? '创建账号' : '登录');
-  await p.locator('.projects fieldset:enabled progress').waitFor();
+  await click(p.locator('dialog').last(), register ? '创建账号' : '登录');
+  await p.locator('dialog[open]').waitFor({ state: 'detached' });
+  await p.locator('.project-home fieldset:enabled .home-account').waitFor();
 }
 async function saved(p) {
   await p.waitForFunction(() => document.querySelector('.cloud-trigger')?.title === '已同步');
 }
 async function project(p, name) {
-  await p.locator('.project-open:enabled').filter({ hasText: name }).click();
-  await p.locator('.projects').waitFor({ state: 'detached' });
+  await p.locator('.project-open').getByText(name, { exact: true }).click();
+  await p.locator('.project-home').waitFor({ state: 'detached' });
   await saved(p);
 }
 async function fillAndWait(p, field, value, status = 200) {
@@ -84,7 +85,7 @@ try {
   const desktop = await load();
   await sign(desktop, true);
   const name = '街道树荫与步行舒适度';
-  await click(desktop.locator('dialog'), '新建论文');
+  await click(desktop, '新建论文');
   await desktop.getByLabel('论文标题').fill(name);
   await click(desktop, '开始写作');
   const draft = '记录街道树冠覆盖率。\n比较夏季两组步行路线。';
@@ -94,8 +95,13 @@ try {
 
   const phone = await load(true);
   await sign(phone, false);
-  await project(phone, name);
-  await click(phone, '续写新段落');
+  await phone.locator('.home-item .home-indicators button').filter({ hasText: '草稿 1' }).waitFor();
+  await capture(phone, 'phone-home');
+  await phone.getByLabel('搜索项目').fill('不存在的论文');
+  assert.equal(await phone.locator('.project-open').count(), 0);
+  await click(phone, '清空搜索');
+  await click(phone, '有草稿');
+  await phone.locator('.home-feature-actions button').filter({ hasText: '续写草稿' }).click();
   assert.equal(await phone.getByLabel('新段落正文').inputValue(), draft);
   await capture(phone, 'phone-add');
   await click(phone, '添加到正文');
@@ -114,7 +120,7 @@ try {
   await click(phone, '应用修改');
   await saved(phone);
   await click(phone, '我的项目');
-  await phone.locator('.projects fieldset:enabled progress').waitFor();
+  await phone.locator('.project-home fieldset:enabled .home-account').waitFor();
   await capture(phone, 'phone-projects');
   await click(phone, '历史版本');
   await click(phone, '保存版本');
@@ -133,7 +139,8 @@ try {
   await desktop.locator('.projects').waitFor({ state: 'detached' });
   assert.match(await desktop.locator('article').innerText(), /桌面保留的不同版本/);
   await click(desktop, '我的项目');
-  await desktop.locator('.project-open:enabled').first().waitFor();
+  await desktop.locator('.project-home fieldset:enabled .project-open').first().waitFor();
+  await desktop.getByLabel('项目排序').selectOption('name');
   await capture(desktop, 'projects');
   await project(desktop, name);
   assert.match(await desktop.locator('article').innerText(), /热舒适度/);
@@ -149,15 +156,15 @@ try {
   await desktop.getByLabel('项目名称').fill('已回滚项目');
   await click(desktop, '确认改名');
   await click(desktop, '删除 ' + name + ' 副本');
-  await desktop.locator('.project-open:enabled').waitFor({ state: 'detached' });
+  await desktop.locator('.project-open').filter({ hasText: '副本' }).waitFor({ state: 'detached' });
   await click(desktop, '退出登录');
-  await desktop.locator('.sections .active').waitFor({ state: 'attached' });
+  await button(desktop, '登录').waitFor();
   console.log(
     '✓ concurrent edits preserved as copy, earlier cloud version restored, renamed and deleted',
   );
 
   await sign(desktop, false);
-  await click(desktop, '关闭');
+  await click(desktop, '打开示例稿');
   // Import the built-in sample with a sizeable original, then exercise compact transfer.
   await click(desktop, '我的项目');
   await click(desktop, '保存到云端');
@@ -182,6 +189,39 @@ try {
       );
     }
   }
+  await desktop.setViewportSize({ width: 1440, height: 920 });
+  await click(desktop, '我的项目');
+  await desktop.locator('.project-home fieldset:enabled .home-account').waitFor();
+  for (const width of [320, 360, 390, 610, 768, 860, 1095, 1280]) {
+    await desktop.setViewportSize({ width, height: 800 });
+    assert.ok(
+      await desktop.locator('.project-home').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      'project home overflow ' + width,
+    );
+  }
+  await click(desktop, '回到文稿');
+  await desktop.keyboard.press('Alt+j');
+  await desktop.locator('.resume-item.resume-draft').first().waitFor();
+  await capture(desktop, 'resume');
+  await desktop.locator('.resume-item.resume-draft').first().click();
+  assert.match(await desktop.getByLabel('修改文字').inputValue(), /增量保存/);
+  await click(desktop, '收起');
+  await desktop.keyboard.press('Control+Shift+f');
+  await desktop.getByLabel('查找正文').fill('热舒适度');
+  await desktop.locator('.paper-results button').first().click();
+  assert.match(await desktop.locator('.excerpt p').innerText(), /热舒适度/);
+  await click(desktop, '清除正文搜索');
+  await saved(desktop);
+  const fresh = await desktop.context().newPage();
+  const reads = [];
+  fresh.on('request', (r) => {
+    if (r.url().includes('/api/projects/')) reads.push(r.url());
+  });
+  fresh.setDefaultTimeout(14000);
+  await fresh.goto(origin);
+  await fresh.locator('.project-home fieldset:enabled .project-open').first().waitFor();
+  await capture(fresh, 'home');
+  assert.deepEqual(reads, []);
   assert.deepEqual(errors, []);
   console.log('✓ compact autosave restored exact draft, toolbar fit 320–1280 px');
 } catch (e) {

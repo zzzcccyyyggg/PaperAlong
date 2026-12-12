@@ -82,8 +82,9 @@ export class SyncQueue {
   }
   private async write(checkpoint: boolean) {
     try {
-      const bytes = saveSession(this.capture());
-      const { project, user } = await updateProject(this.binding, bytes, checkpoint);
+      const session = this.capture();
+      const bytes = saveSession(session);
+      const { project, user } = await updateProject(this.binding, bytes, checkpoint, session);
       this.binding = { ...this.binding, project, bytes };
       this.report({ phase: this.dirty ? 'pending' : 'clean' }, user);
     } catch (e) {

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.5.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.6.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -30,9 +30,15 @@ For an offline edition, run `npm run portable` after installing dependencies. Op
 
 Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. Use **加段** or the plus icon after selecting a writable paragraph, or add text at the end. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
 
-Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **我的项目 → 注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
+Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
 
-Use **保存到云端** to add an existing local file. The server stores the original manuscript, edits, drafts, conversations, notes, references as extracted text, and reading position. Administrators can read this data. Sign in with the same account on both devices. Wait for **已同步** before leaving. The app reopens the last updated project on startup. Conflicts can be saved as separate copies. Use **历史版本** for manual checkpoints and restore. The server retains up to 20 previous versions. There is no live coediting or automatic merge.
+Use **保存到云端** to add an existing local file. The server stores the original manuscript, edits, drafts, conversations, notes, references as extracted text, and reading position. Administrators can read this data. Sign in with the same account on both devices. Wait for **已同步** before leaving. New tabs start at the project list. On reload the app uses the current tab’s project ID, when available, to reopen the manuscript after checking account access. Conflicts can be saved as separate copies. Use **历史版本** for manual checkpoints and restore. The server retains up to 20 previous versions. There is no live coediting or automatic merge.
+
+![Project index with draft and pending suggestion counts](docs/home.png)
+
+Search by name or filter for unfinished drafts and pending proposals. The index loads summary data. Older projects gain counts on the next save. Select a draft count to resume a passage, or a proposal count to return to the corresponding conversation.
+
+Use **继续写作** in the outline or `Alt + J` to resume drafts, suggestions and notes. Search manuscript text with `Ctrl / ⌘ + Shift + F`. Use **带入写作** to edit a proposal as a working draft, **查找对话** to search the current conversation, and **发送预览** to inspect the context before sending to a configured model.
 
 ## Write on a phone
 
@@ -97,7 +103,7 @@ Use **讨论** to discuss a passage and **改写** to request a proposal. Refine
 
 - Files are parsed in the browser. Each regular request sends any reference excerpts along with the selection, instruction, current candidate and up to four recent turns from the active conversation across selections to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
 - Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
-- In local mode, save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored locally across visits. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
+- In local mode, save a private workspace before refreshing, switching files or closing the page. Font size and line spacing persist locally. The current cloud project ID is kept in session storage for reloads. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
 
 ## Scope
 

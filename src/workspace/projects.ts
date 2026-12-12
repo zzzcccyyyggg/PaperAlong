@@ -1,11 +1,42 @@
 import { openSession, saveSession, type Session } from './session.ts';
+import type { Target } from '../document/model.ts';
 
 export type User = { username: string; used: number; quota: number };
 export type Account = { enabled: boolean; user: User | null; registration: boolean };
-export type Version = { revision: number; updated: number; size: number };
+export type ProjectSummary = {
+  format: 'docx' | 'tex';
+  words: number;
+  drafts: number;
+  notes: number;
+  references: number;
+  pending: number;
+};
+export type Version = { revision: number; updated: number; size: number; summary?: ProjectSummary };
 export type Project = Version & { id: string; name: string };
 export type Binding = { project: Project; owner: string; bytes: Uint8Array };
 type Result = { project: Project; user: User };
+
+// Keep project listings independent of the paper's size. The summary never
+// includes an excerpt, a filename, a question, or any bibliographic details.
+export function projectSummary({
+  book,
+  notes,
+  discussions,
+  drafts,
+  composition,
+}: Session): ProjectSummary {
+  const live = (target: Target) => book.get(target.block.id) === target.block && !target.block.readonly;
+  return {
+    format: book.file.format,
+    words: book.blocks.reduce((n, b) => n + b.text.replace(/\s/gu, '').length, 0),
+    drafts: (drafts?.items.filter((d) => live(d.target)).length ?? 0) + Number(!!composition),
+    notes: notes.length,
+    references: discussions.library.length,
+    pending: discussions.records.filter(
+      ({ target, data }) => target && live(target) && !data.isExample && data.proposal.trim(),
+    ).length,
+  };
+}
 
 export class CloudError extends Error {
   constructor(
@@ -83,7 +114,10 @@ export async function createProject(owner: string, name: string, session: Sessio
   const bytes = saveSession(session);
   const clean = await openSession('project.paperalong', bytes);
   const { project, user }: Result = await (
-    await request('projects', owner, 'POST', bytes, { 'X-Project-Name': encodeURIComponent(name) })
+    await request('projects', owner, 'POST', bytes, {
+      'X-Project-Name': encodeURIComponent(name),
+      'X-Project-Summary': JSON.stringify(projectSummary(clean)),
+    })
   ).json();
   return { session: clean, binding: { owner, project, bytes }, user };
 }
@@ -130,12 +164,14 @@ export async function updateProject(
   binding: Binding,
   bytes: Uint8Array,
   checkpoint: boolean,
+  session?: Session,
 ): Promise<Result> {
   const { project, owner } = binding;
   const { body, copy } = compact(binding.bytes, bytes);
   return (
     await request(url(project), owner, 'PUT', body, {
       'X-Project-Revision': String(project.revision),
+      ...(session ? { 'X-Project-Summary': JSON.stringify(projectSummary(session)) } : {}),
       ...(checkpoint ? { 'X-Checkpoint': '1' } : {}),
       ...(copy ? { 'X-Copy-Source': copy } : {}),
     })

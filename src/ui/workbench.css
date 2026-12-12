@@ -1,0 +1,133 @@
+/* Keep common writing tasks together with the outline at every screen width. */
+.outline .work-resume {
+  margin: 0 12px 12px;
+  padding: 11px 12px;
+  border: 1px solid #dce5de;
+  background: #fff;
+  justify-content: start;
+  color: var(--green);
+  gap: 9px;
+  flex: none;
+}
+.work-resume span {
+  margin-left: auto;
+  min-width: 21px;
+  line-height: 21px;
+  background: #e8f1eb;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.outline .paper-query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #dce3dd;
+  border-radius: 7px;
+  margin: 0 12px 10px;
+  padding: 0 10px;
+  min-height: 38px;
+  color: var(--muted);
+  background: #f2f5f1;
+}
+.paper-query:focus-within {
+  outline: 2px solid #7caa99;
+  background: white;
+}
+.paper-query input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  background: none;
+}
+.paper-query button {
+  padding: 0;
+}
+.paper-query input::-webkit-search-cancel-button {
+  display: none;
+}
+.outline .paper-query svg.lucide {
+  width: 15px;
+}
+.outline:has(.paper-results) .sections {
+  display: none;
+}
+.paper-results {
+  padding: 0 12px;
+  overflow: auto;
+  min-height: 0;
+}
+.paper-results div {
+  font-size: 12px;
+  margin: 5px 8px;
+  color: var(--muted);
+}
+.paper-results button {
+  width: 100%;
+  padding: 10px 9px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.7;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  justify-content: start;
+}
+.paper-results mark {
+  background: #f5e2b8;
+  color: var(--ink);
+  border-radius: 2px;
+}
+.outline .sections {
+  padding-top: 0;
+}
+.outline .sections button {
+  font-size: 13px;
+  margin-bottom: 1px;
+}
+@media (min-width: 1091px) {
+  .top .brand {
+    padding-right: 0;
+  }
+  .outline .pane-heading {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .outline .outline-bottom {
+    padding-top: 7px;
+  }
+  .outline .outline-bottom button {
+    padding-block: 9px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 850px) {
+  .paper-query input {
+    font-size: 16px;
+  }
+  .outline .paper-query {
+    min-height: 42px;
+  }
+  .paper-query input::placeholder {
+    font-size: 14px;
+  }
+}
+@media (max-height: 595px) {
+  .outline {
+    overflow: auto;
+  }
+  .outline .sections,
+  .outline .paper-results {
+    overflow: visible;
+  }
+  .outline .pane-heading {
+    height: 44px;
+  }
+  .outline .outline-bottom button {
+    padding-block: 7px;
+  }
+  .outline .outline-bottom {
+    padding-bottom: 0;
+  }
+}

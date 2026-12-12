@@ -1,3 +1,5 @@
+import { checkNavigation } from './navigation.mjs';
+import { checkAssistantFlow } from './assistant-flow.mjs';
 import { checkLibrary } from './library.mjs';
 import { checkWriting } from './writing.mjs';
 import assert from 'node:assert/strict';
@@ -416,6 +418,8 @@ try {
   await ai.close();
   await checkWriting({ load, button, download, capture, requests });
   await checkLibrary({ load, button, capture, requests });
+  await checkAssistantFlow({ load, button, requests, capture });
+  await checkNavigation({ load, button, requests, capture });
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

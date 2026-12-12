@@ -80,46 +80,15 @@ dialog:has(.projects) {
   font-size: 12px;
 }
 .project-row strong,
-.project-row small,
-.project-active strong {
+.project-row small {
   width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   display: block;
 }
-.projects progress {
-  display: block;
-  height: 6px;
-  width: 100%;
-  margin: 10px 0 20px;
-  accent-color: var(--green);
-  border: none;
-  border-radius: 4px;
-  overflow: hidden;
-}
-.projects progress::-webkit-progress-bar {
-  background: var(--faint);
-}
-.projects progress::-webkit-progress-value {
-  background: var(--green);
-}
-.account-id,
-.project-open {
-  min-width: 0;
-  flex: 1;
-}
-.project-head {
-  margin-top: 12px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.project-item,
 .version-row {
   border-top: 1px solid var(--line);
-  padding: 6px 0;
-}
-.version-row {
   padding: 12px 0;
 }
 .project-now {
@@ -128,48 +97,6 @@ dialog:has(.projects) {
   background: var(--sage);
   border-radius: 6px;
   font-size: 12px;
-}
-.project-item .project-open {
-  display: block;
-  text-align: left;
-  white-space: normal;
-  padding-left: 4px;
-}
-.project-open:disabled {
-  opacity: 1;
-  color: var(--green);
-}
-.project-item button:not(.project-open) {
-  color: var(--muted);
-  padding: 10px;
-}
-.project-start {
-  justify-content: start;
-}
-.project-start button {
-  flex: 1;
-}
-.project-active {
-  background: #f1f7f3;
-  border-radius: 11px;
-  padding: 14px 16px;
-  color: var(--green);
-}
-.project-active p {
-  font-size: 13px;
-  margin-top: 4px;
-}
-.project-active .project-buttons {
-  justify-content: start;
-  margin-top: 8px;
-  gap: 5px;
-}
-.project-active .project-buttons button {
-  padding: 7px;
-  font-size: 13px;
-}
-.project-active .project-buttons button:first-child {
-  padding-left: 0;
 }
 .project-excerpt {
   max-height: 32dvh;
@@ -287,9 +214,6 @@ dialog:has(.projects) {
   .projects .project-buttons button {
     padding-inline: 10px;
   }
-  .project-item {
-    gap: 2px;
-  }
   .projects.add-text textarea {
     max-height: calc(var(--visual-height, 100dvh) - 268px);
   }
@@ -318,9 +242,6 @@ dialog:has(.projects) {
   }
   .project-buttons {
     font-size: 13px;
-  }
-  .project-start button svg {
-    display: none;
   }
   .top {
     padding-inline: 5px;
