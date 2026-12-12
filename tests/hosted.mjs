@@ -75,8 +75,38 @@ async function login(mobile) {
     'https://campus.example.org/usage',
   );
   assert.equal(await p.getByText('注册账号').count(), 0);
+  const demo = p.getByRole('region', { name: '模拟改稿演示' });
+  await demo.waitFor();
+  const callsBefore = calls().length;
+  const original = await demo.locator('mark').innerText();
+  const suggestion = await demo.locator('.revision-note p').innerText();
+  await click(demo, '采纳建议');
+  assert.equal(await demo.locator('mark').innerText(), suggestion);
+  await click(demo, '撤销修改');
+  assert.equal(await demo.locator('mark').innerText(), original);
+  await click(demo, '换个示例');
+  assert.notEqual(await demo.locator('mark').innerText(), original);
+  assert.equal(calls().length, callsBefore);
+  assert.ok(
+    await demo.evaluate((box) => {
+      const text = box.querySelector('.revision-page p').getBoundingClientRect();
+      const note = box.querySelector('.revision-note').getBoundingClientRect();
+      const home = box.closest('.project-home');
+      return note.top > text.bottom && home.scrollWidth <= home.clientWidth;
+    }),
+  );
+  await p.getByText('AI 会看到哪些内容？', { exact: true }).click();
+  await p.locator('.welcome-help details[open] p').waitFor();
   await sign.click();
   await p.locator('.project-home fieldset:enabled .home-account').waitFor();
+  // The desktop account starts empty. The phone then sees its first saved project.
+  if (mobile) {
+    assert.equal(await p.locator('.welcome').count(), 0);
+  } else {
+    await demo.waitFor();
+    await click(p, '刷新项目列表');
+    await p.locator('.project-home fieldset:enabled .home-account').waitFor();
+  }
   assert.match(await p.locator('.home-account').innerText(), /林同学/);
   assert.doesNotMatch(await p.locator('body').innerText(), /external:/);
   assert.equal(await p.evaluate(() => document.cookie), '');

@@ -19,6 +19,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { Account, Project, ProjectSummary } from '../workspace/projects';
 import { SiteLinks, SiteMark, useSite } from './Site';
+import { Welcome } from './Welcome';
 import './home.css';
 
 export type Focus = 'draft' | 'proposal';
@@ -150,8 +151,14 @@ export function Home({
       else back();
     } else if (lead) enter(lead, focus);
   }
+  // An existing library should never flash the introduction while its list loads.
+  const welcome = account.enabled && !current && (!user || (user.used === 0 && !projects.length && !error));
   const content = (
-    <section className="project-home" aria-label="论文项目" aria-busy={busy}>
+    <section
+      className={welcome ? 'project-home home-welcome' : 'project-home'}
+      aria-label="论文项目"
+      aria-busy={busy}
+    >
       <fieldset disabled={busy}>
         <header className="home-top">
           <div>
@@ -163,6 +170,12 @@ export function Home({
             <div className="home-logo">
               <SiteMark width={36} />
             </div>
+            {welcome && !user && (
+              <nav className="welcome-nav" aria-label="页面导航">
+                <a href="#features">功能介绍</a>
+                <a href="#help">常见问题</a>
+              </nav>
+            )}
             <SiteLinks />
             {user ? (
               <div className="home-account">
@@ -204,257 +217,272 @@ export function Home({
             )}
           </div>
         </header>
-        <div className="home-main">
-          <div className="home-heading">
-            <h1>{user ? '我的论文' : '论文工作台'}</h1>
-            <div className="home-actions">
-              <button className="outline-btn" onClick={local}>
-                <FolderOpen />
-                打开本机文件
-              </button>
-              <button className="main-btn" onClick={create}>
-                <FilePlus2 />
-                新建论文
-              </button>
-            </div>
-          </div>
-          {error && (
-            <div className="project-warning" role="alert">
-              {error}
-            </div>
-          )}
-          {title ? (
-            <section className="home-feature">
-              <div className="home-lead">
-                <div className="home-caption">
-                  {lead ? <Cloud /> : <HardDrive />}
-                  {current ? (lead ? '当前项目' : '本机文稿') : '最近编辑'}
-                  <span>{current?.status ?? (lead && when(lead.updated))}</span>
-                </div>
-                <h2 title={title}>{title}</h2>
-                <div className="home-meta">
-                  <Metadata summary={summary} backup={lead ? amount(lead.size) : ''} />
-                </div>
-                <div className="home-feature-actions">
-                  <button onClick={() => go()} className="home-primary">
-                    {current ? '回到文稿' : '继续编辑'}
-                    <ArrowUpRight />
-                  </button>
-                  {!!summary?.drafts && (
-                    <button onClick={() => go('draft')}>
-                      续写草稿 <b>{summary.drafts}</b>
-                    </button>
-                  )}
-                  {!!summary?.pending && (
-                    <button onClick={() => go('proposal')}>
-                      待确认 <b>{summary.pending}</b>
-                    </button>
-                  )}
-                </div>
-              </div>
-              <Folio />
-            </section>
-          ) : (
-            <section className="home-feature home-first">
-              <div className="home-lead">
-                <div className="home-caption">
-                  <BookOpen />
-                  {user ? '项目空间' : account.enabled ? '跨设备写作' : '本机写作'}
-                </div>
-                <h2>从第一段开始</h2>
-                <p>
-                  {account.enabled && !user
-                    ? '登录后在手机和电脑上接着写。也可以直接打开本机的 Word 或 LaTeX 文稿。'
-                    : '新建一篇 Word 或 LaTeX 论文，或从已有文稿开始，和 AI 一起逐段修改。'}
-                </p>
-                <div className="home-feature-actions">
-                  <button className="home-primary" onClick={sample}>
-                    试读示例稿
-                    <ArrowUpRight />
-                  </button>
-                </div>
-              </div>
-              <Folio />
-            </section>
-          )}
-          {current && (
-            <section className="current-tools">
-              <div>
-                {current.problem ? (
-                  <p role="alert">{current.problem} 本机内容已保留。</p>
-                ) : current.project ? (
-                  <span>
-                    当前版本 {current.project.revision} · {when(current.project.updated)}
-                  </span>
-                ) : (
-                  <span>本机文稿离开前请保存私人工作稿。</span>
-                )}
-              </div>
-              <div>{children}</div>
-            </section>
-          )}
-          {user && (
-            <section className="home-library">
-              <div className="home-filters">
-                <div className="home-tabs" role="group" aria-label="筛选项目">
-                  {(
-                    [
-                      ['all', '全部项目'],
-                      ['draft', '有草稿'],
-                      ['proposal', '待确认'],
-                    ] as const
-                  ).map(([key, name]) => (
-                    <button
-                      key={key}
-                      aria-pressed={filter === key}
-                      onClick={() => {
-                        setFilter(key);
-                        setLimit(30);
-                      }}
-                    >
-                      {name}
-                      {key === 'all' && <b>{projects.length}</b>}
-                    </button>
-                  ))}
-                </div>
-                <div className="home-query">
-                  <div className="search-input">
-                    <Search />
-                    <input
-                      type="search"
-                      aria-label="搜索项目"
-                      value={query}
-                      placeholder="搜索项目"
-                      onChange={(e) => {
-                        setQuery(e.target.value);
-                        setLimit(30);
-                      }}
-                    />
-                    {!!query && (
-                      <button aria-label="清空搜索" onClick={() => setQuery('')}>
-                        <X />
-                      </button>
-                    )}
-                  </div>
-                  <label>
-                    <select value={sort} aria-label="项目排序" onChange={(e) => setSort(e.target.value)}>
-                      <option value="time">最近更新</option>
-                      <option value="name">按名称</option>
-                      <option value="length">按字数</option>
-                    </select>
-                    <ChevronDown />
-                  </label>
-                  <button onClick={refresh} aria-label="刷新项目列表" title="刷新项目列表">
-                    <RefreshCw />
-                  </button>
-                </div>
-              </div>
-              <div className="home-list">
-                {found.slice(0, limit).map((p) => {
-                  const active = p.id === current?.project?.id;
-                  const item = active ? current!.project! : p;
-                  const meta = active ? current!.summary : p.summary;
-                  return (
-                    <div className="home-item" key={p.id}>
-                      <button
-                        className="project-open"
-                        title={item.name}
-                        onClick={() => (active ? back() : enter(p))}
-                      >
-                        <span className={'home-format ' + (meta?.format ?? '')} aria-hidden>
-                          {meta ? meta.format === 'tex' ? 'T' : 'W' : <FilePenLine />}
-                        </span>
-                        <div>
-                          <strong>{item.name}</strong>
-                          <div className="home-meta">
-                            <Metadata summary={meta} backup={amount(item.size)} />
-                          </div>
-                        </div>
-                      </button>
-                      <div className="home-indicators">
-                        {active && <span>当前</span>}
-                        {!!meta?.drafts && (
-                          <button onClick={() => (active ? resume('draft') : enter(p, 'draft'))}>
-                            草稿 {meta.drafts}
-                          </button>
-                        )}
-                        {!!meta?.pending && (
-                          <button
-                            data-pending
-                            onClick={() => (active ? resume('proposal') : enter(p, 'proposal'))}
-                          >
-                            待确认 {meta.pending}
-                          </button>
-                        )}
-                      </div>
-                      <time dateTime={new Date(item.updated).toISOString()}>{when(item.updated)}</time>
-                      <div className="home-item-actions">
-                        <button
-                          aria-label={'重命名 ' + item.name}
-                          title="重命名"
-                          disabled={active && !canRename}
-                          onClick={() => rename(item)}
-                        >
-                          <Pencil />
-                        </button>
-                        <button
-                          aria-label={'删除 ' + item.name}
-                          title="删除"
-                          disabled={active && !canRemove}
-                          onClick={() => remove(item)}
-                        >
-                          <Trash2 />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-                {found.length > limit && (
-                  <button className="home-more" onClick={() => setLimit(limit + 30)}>
-                    显示更多
-                    <ChevronDown />
-                  </button>
-                )}
-                {!found.length && (
-                  <div className="home-empty" role="status">
-                    {busy ? (
-                      '正在读取项目…'
-                    ) : !projects.length ? (
-                      '还没有云端项目。新建论文，或将本机文稿保存到云端。'
-                    ) : (
-                      <>
-                        没有匹配的项目
-                        <button
-                          onClick={() => {
-                            setQuery('');
-                            setFilter('all');
-                          }}
-                        >
-                          查看全部
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-          <footer className="home-footer">
-            <span>
-              {!user ? (
-                '支持 DOCX、TeX 和 .paperalong 工作稿'
-              ) : (
-                <>{'云端空间 · ' + amount(user.used) + ' / ' + amount(user.quota)}</>
-              )}
-            </span>
-            {title && (
-              <button onClick={sample}>
-                <BookOpen />
-                打开示例稿
+        {welcome ? (
+          <Welcome error={error} create={create} local={local} sample={sample}>
+            {user && (
+              <button onClick={refresh} aria-label="刷新项目列表" title="刷新项目列表">
+                <RefreshCw />
+                刷新项目
               </button>
             )}
-          </footer>
-        </div>
+          </Welcome>
+        ) : (
+          <div className="home-main">
+            <div className="home-heading">
+              <h1>{user ? '我的论文' : '论文工作台'}</h1>
+              <div className="home-actions">
+                <button className="outline-btn" onClick={local}>
+                  <FolderOpen />
+                  打开本机文件
+                </button>
+                <button className="main-btn" onClick={create}>
+                  <FilePlus2 />
+                  新建论文
+                </button>
+              </div>
+            </div>
+            {error && (
+              <div className="project-warning" role="alert">
+                {error}
+              </div>
+            )}
+            {title ? (
+              <section className="home-feature">
+                <div className="home-lead">
+                  <div className="home-caption">
+                    {lead ? <Cloud /> : <HardDrive />}
+                    {current ? (lead ? '当前项目' : '本机文稿') : '最近编辑'}
+                    <span>{current?.status ?? (lead && when(lead.updated))}</span>
+                  </div>
+                  <h2 title={title}>{title}</h2>
+                  <div className="home-meta">
+                    <Metadata summary={summary} backup={lead ? amount(lead.size) : ''} />
+                  </div>
+                  <div className="home-feature-actions">
+                    <button onClick={() => go()} className="home-primary">
+                      {current ? '回到文稿' : '继续编辑'}
+                      <ArrowUpRight />
+                    </button>
+                    {!!summary?.drafts && (
+                      <button onClick={() => go('draft')}>
+                        续写草稿 <b>{summary.drafts}</b>
+                      </button>
+                    )}
+                    {!!summary?.pending && (
+                      <button onClick={() => go('proposal')}>
+                        待确认 <b>{summary.pending}</b>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <Folio />
+              </section>
+            ) : (
+              <section className="home-feature home-first">
+                <div className="home-lead">
+                  <div className="home-caption">
+                    <BookOpen />
+                    {user ? '项目空间' : account.enabled ? '跨设备写作' : '本机写作'}
+                  </div>
+                  <h2>从第一段开始</h2>
+                  <p>
+                    {account.enabled && !user
+                      ? '登录后在手机和电脑上接着写。也可以直接打开本机的 Word 或 LaTeX 文稿。'
+                      : '新建一篇 Word 或 LaTeX 论文，或从已有文稿开始，和 AI 一起逐段修改。'}
+                  </p>
+                  <div className="home-feature-actions">
+                    <button className="home-primary" onClick={sample}>
+                      试读示例稿
+                      <ArrowUpRight />
+                    </button>
+                  </div>
+                </div>
+                <Folio />
+              </section>
+            )}
+            {current && (
+              <section className="current-tools">
+                <div>
+                  {current.problem ? (
+                    <p role="alert">{current.problem} 本机内容已保留。</p>
+                  ) : current.project ? (
+                    <span>
+                      当前版本 {current.project.revision} · {when(current.project.updated)}
+                    </span>
+                  ) : (
+                    <span>本机文稿离开前请保存私人工作稿。</span>
+                  )}
+                </div>
+                <div>{children}</div>
+              </section>
+            )}
+            {user && (
+              <section className="home-library">
+                <div className="home-filters">
+                  <div className="home-tabs" role="group" aria-label="筛选项目">
+                    {(
+                      [
+                        ['all', '全部项目'],
+                        ['draft', '有草稿'],
+                        ['proposal', '待确认'],
+                      ] as const
+                    ).map(([key, name]) => (
+                      <button
+                        key={key}
+                        aria-pressed={filter === key}
+                        onClick={() => {
+                          setFilter(key);
+                          setLimit(30);
+                        }}
+                      >
+                        {name}
+                        {key === 'all' && <b>{projects.length}</b>}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="home-query">
+                    <div className="search-input">
+                      <Search />
+                      <input
+                        type="search"
+                        aria-label="搜索项目"
+                        value={query}
+                        placeholder="搜索项目"
+                        onChange={(e) => {
+                          setQuery(e.target.value);
+                          setLimit(30);
+                        }}
+                      />
+                      {!!query && (
+                        <button aria-label="清空搜索" onClick={() => setQuery('')}>
+                          <X />
+                        </button>
+                      )}
+                    </div>
+                    <label>
+                      <select
+                        value={sort}
+                        aria-label="项目排序"
+                        onChange={(e) => setSort(e.target.value)}
+                      >
+                        <option value="time">最近更新</option>
+                        <option value="name">按名称</option>
+                        <option value="length">按字数</option>
+                      </select>
+                      <ChevronDown />
+                    </label>
+                    <button onClick={refresh} aria-label="刷新项目列表" title="刷新项目列表">
+                      <RefreshCw />
+                    </button>
+                  </div>
+                </div>
+                <div className="home-list">
+                  {found.slice(0, limit).map((p) => {
+                    const active = p.id === current?.project?.id;
+                    const item = active ? current!.project! : p;
+                    const meta = active ? current!.summary : p.summary;
+                    return (
+                      <div className="home-item" key={p.id}>
+                        <button
+                          className="project-open"
+                          title={item.name}
+                          onClick={() => (active ? back() : enter(p))}
+                        >
+                          <span className={'home-format ' + (meta?.format ?? '')} aria-hidden>
+                            {meta ? meta.format === 'tex' ? 'T' : 'W' : <FilePenLine />}
+                          </span>
+                          <div>
+                            <strong>{item.name}</strong>
+                            <div className="home-meta">
+                              <Metadata summary={meta} backup={amount(item.size)} />
+                            </div>
+                          </div>
+                        </button>
+                        <div className="home-indicators">
+                          {active && <span>当前</span>}
+                          {!!meta?.drafts && (
+                            <button onClick={() => (active ? resume('draft') : enter(p, 'draft'))}>
+                              草稿 {meta.drafts}
+                            </button>
+                          )}
+                          {!!meta?.pending && (
+                            <button
+                              data-pending
+                              onClick={() => (active ? resume('proposal') : enter(p, 'proposal'))}
+                            >
+                              待确认 {meta.pending}
+                            </button>
+                          )}
+                        </div>
+                        <time dateTime={new Date(item.updated).toISOString()}>{when(item.updated)}</time>
+                        <div className="home-item-actions">
+                          <button
+                            aria-label={'重命名 ' + item.name}
+                            title="重命名"
+                            disabled={active && !canRename}
+                            onClick={() => rename(item)}
+                          >
+                            <Pencil />
+                          </button>
+                          <button
+                            aria-label={'删除 ' + item.name}
+                            title="删除"
+                            disabled={active && !canRemove}
+                            onClick={() => remove(item)}
+                          >
+                            <Trash2 />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {found.length > limit && (
+                    <button className="home-more" onClick={() => setLimit(limit + 30)}>
+                      显示更多
+                      <ChevronDown />
+                    </button>
+                  )}
+                  {!found.length && (
+                    <div className="home-empty" role="status">
+                      {busy ? (
+                        '正在读取项目…'
+                      ) : !projects.length ? (
+                        '还没有云端项目。新建论文，或将本机文稿保存到云端。'
+                      ) : (
+                        <>
+                          没有匹配的项目
+                          <button
+                            onClick={() => {
+                              setQuery('');
+                              setFilter('all');
+                            }}
+                          >
+                            查看全部
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+            <footer className="home-footer">
+              <span>
+                {!user ? (
+                  '支持 DOCX、TeX 和 .paperalong 工作稿'
+                ) : (
+                  <>{'云端空间 · ' + amount(user.used) + ' / ' + amount(user.quota)}</>
+                )}
+              </span>
+              {title && (
+                <button onClick={sample}>
+                  <BookOpen />
+                  打开示例稿
+                </button>
+              )}
+            </footer>
+          </div>
+        )}
       </fieldset>
       {busy && (
         <span role="status" className="home-busy">

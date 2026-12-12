@@ -1,0 +1,644 @@
+.project-home.home-welcome {
+  --max-width: 1160px;
+  --cover: #faf9f1;
+  --paper-ink: var(--accent-deep, #183e34);
+  --body-ink: #475a53;
+  background: #fffefa;
+}
+
+.home-welcome .home-top {
+  background: var(--cover);
+  border-color: #233b3217;
+}
+
+.welcome-width {
+  width: min(calc(100% - 88px), var(--max-width));
+  margin-inline: auto;
+}
+
+.welcome-nav {
+  display: flex;
+  gap: 30px;
+  margin-left: 48px;
+}
+
+.welcome-nav a {
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+  padding-block: 10px;
+}
+
+.welcome-nav a:hover {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+.welcome-cover {
+  background: radial-gradient(ellipse at 72% 80%, #e7efdf, transparent 58%), var(--cover);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.welcome-cover::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: 50%;
+  width: max(1160px, 100%);
+  transform: translateX(-50%);
+  height: clamp(310px, 26vw, 445px);
+  background: center bottom / 100% 100% no-repeat url('./hills.svg');
+  pointer-events: none;
+}
+
+.welcome-pair {
+  display: grid;
+  grid-template-columns: 47% 53%;
+  align-items: center;
+  padding-block: 76px 105px;
+}
+
+.welcome-copy {
+  padding: 0 0 12px 6px;
+  color: var(--paper-ink);
+}
+
+.welcome-copy h1 {
+  font: 700 clamp(48px, 4.6vw, 68px) / 1.32 var(--serif);
+  letter-spacing: 0.035em;
+}
+
+.welcome-copy h1 em {
+  font-family: Georgia, 'Times New Roman', serif;
+  color: var(--green);
+  font-size: 1.07em;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+}
+
+.welcome-copy h1 span {
+  color: var(--green);
+  position: relative;
+}
+
+.welcome-copy h1 span::after {
+  content: '';
+  position: absolute;
+  inset: auto -8% -0.12em -4%;
+  height: 0.18em;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 16' preserveAspectRatio='none'%3E%3Cpath fill='%23daa957' d='M1 14C42 4 120 -5 177 6L179 10Q98 3 5 16Z'/%3E%3C/svg%3E")
+    0 0/100% 100%;
+}
+
+.welcome-copy p {
+  margin: 28px 0 32px;
+  color: var(--body-ink);
+  font-size: clamp(15px, 1.25vw, 17px);
+  line-height: 1.95;
+  text-wrap: pretty;
+}
+
+.welcome-actions {
+  display: flex;
+  gap: 14px;
+}
+
+.welcome-actions button {
+  min-height: 50px;
+  font-size: 16px;
+  gap: 10px;
+  padding-inline: 24px;
+  border-radius: 10px;
+}
+
+.welcome-actions .outline-btn {
+  background-color: #fffefacc;
+  color: var(--paper-ink);
+  border-color: #b7c6bd;
+}
+
+.welcome-actions .main-btn {
+  box-shadow: 0 4px 9px #1947391c;
+}
+
+.welcome-actions svg.lucide {
+  width: 20px;
+  height: 20px;
+}
+
+.welcome-sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--green);
+  margin: 15px 0 0 -8px;
+  font-size: 14px;
+}
+
+.welcome-sample svg:last-child {
+  width: 15px;
+}
+
+.revision-demo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: min(100%, 540px);
+  min-height: 423px;
+  margin-inline: auto;
+  isolation: isolate;
+}
+
+.revision-demo::before,
+.revision-page {
+  position: relative;
+  width: 84%;
+  min-height: 360px;
+  left: 4%;
+  border-radius: 7px 12px 10px 5px;
+  border: 1px solid #3d50371f;
+}
+
+.revision-demo::before {
+  content: '';
+  position: absolute;
+  inset-block: 0 16%;
+  background: #e1eee4;
+  transform: rotate(-7deg) translate(-10px, 2px);
+  box-shadow: 0 10px 30px #48543315;
+}
+
+.revision-page {
+  background: linear-gradient(125deg, #fff, #fffef9);
+  transform: rotate(-2deg);
+  padding: 29px 7.2% 0;
+  box-shadow:
+    0 20px 38px #26433113,
+    0 3px 4px #132c240a;
+  color: #2e3c38;
+}
+
+.revision-clip {
+  position: absolute;
+  width: 28px;
+  top: -17px;
+  right: 9%;
+  transform: rotate(10deg);
+  filter: drop-shadow(1px 2px 1px #67471633);
+}
+
+.revision-running {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid #dbe1dd;
+  padding-bottom: 13px;
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: #687b73;
+}
+
+.revision-running span + span {
+  padding-left: 12px;
+  border-left: 1px solid #bbc5bd;
+}
+
+.revision-page h2 {
+  margin: 18px 0 12px;
+  font: 700 clamp(20px, 1.7vw, 25px) / 1.5 var(--serif);
+  letter-spacing: 0.03em;
+}
+
+.revision-page p {
+  font: 500 16px/2 var(--serif);
+  letter-spacing: 0.015em;
+}
+
+.revision-page mark {
+  color: inherit;
+  background-color: #fbe5a9;
+  padding: 1px 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.revision-page .revision-applied {
+  background-color: #d3efde;
+}
+
+.revision-lines {
+  height: 115px;
+  margin-top: 16px;
+  background: repeating-linear-gradient(#61797126 0 3px, transparent 3px 18px);
+  clip-path: polygon(0 0, 100% 0, 100% 43%, 40% 43%, 40% 65%, 0 65%);
+}
+
+/* Only the decorative rules can sit behind the note, even when text wraps. */
+.revision-note {
+  position: relative;
+  margin: -105px 0 0 auto;
+  width: 75%;
+  padding: 20px 25px 18px;
+  background: white;
+  border-radius: 15px;
+  border: 1px solid #cfddd3;
+  box-shadow:
+    0 18px 46px #203f3321,
+    0 2px 8px #3b64531a;
+}
+
+.revision-label,
+.revision-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.revision-label {
+  font-weight: 600;
+  color: var(--green);
+  font-size: 16px;
+}
+
+.revision-label svg.lucide {
+  width: 21px;
+  height: 21px;
+  fill: var(--sage);
+}
+
+.revision-label span {
+  color: var(--green);
+  font-size: 12px;
+  background: var(--sage);
+  border-radius: 5px;
+  padding: 3px 8px;
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.revision-note p {
+  font-size: 16px;
+  line-height: 1.7;
+  margin: 14px 0 16px;
+}
+
+.revision-controls {
+  gap: 12px;
+}
+
+.revision-controls button {
+  min-height: 37px;
+  padding: 8px 14px;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.revision-controls button + button {
+  color: var(--body-ink);
+  padding-inline: 6px;
+}
+
+.welcome-features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 28px;
+  padding: 52px 0;
+}
+
+.welcome-features > div {
+  border-radius: 16px;
+  position: relative;
+  padding: 24px 28px 26px;
+  background: #edf4ed;
+}
+
+.welcome-features > div:nth-child(2) {
+  background: #faf2e2;
+}
+
+.welcome-features > div:nth-child(3) {
+  background: #edf3f5;
+}
+
+.welcome-figure {
+  aspect-ratio: 1.4;
+  width: 98px;
+  background: url('./writing-tools.svg') no-repeat left center / 300% 100%;
+  margin: 0 0 12px -6px;
+}
+
+.welcome-features h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.welcome-features p,
+.welcome-help p {
+  margin-top: 10px;
+  font-size: 15px;
+  color: var(--body-ink);
+  line-height: 1.8;
+  text-wrap: pretty;
+}
+
+.welcome-help {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 32% 1fr;
+  padding: 55px 0 max(80px, env(safe-area-inset-bottom));
+}
+
+.welcome-help h2 {
+  font: 700 29px/1.5 var(--serif);
+}
+
+.welcome-help details {
+  border-bottom: 1px solid var(--line);
+  padding: 20px 0;
+}
+
+.welcome-help details:first-child {
+  padding-top: 7px;
+}
+
+.welcome-help summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.welcome-help summary::-webkit-details-marker {
+  display: none;
+}
+
+.welcome-help [open] svg {
+  transform: rotate(180deg);
+}
+
+.welcome-features > :nth-child(2) .welcome-figure {
+  background-position: center;
+}
+.welcome-features > :nth-child(3) .welcome-figure {
+  background-position: right center;
+}
+
+@media (max-width: 1100px) {
+  .welcome-pair {
+    grid-template-columns: 46% 54%;
+  }
+  .revision-page p,
+  .revision-note p {
+    font-size: 15px;
+  }
+  .welcome-actions button {
+    padding-inline: 18px;
+    min-height: 46px;
+    font-size: 15px;
+  }
+  .welcome-features {
+    gap: 16px;
+  }
+  .welcome-features > div {
+    padding: 20px 22px;
+  }
+  .revision-page {
+    padding-inline: 6%;
+  }
+  .revision-note {
+    width: 82%;
+    padding: 17px 20px;
+  }
+}
+
+@media (max-width: 930px) {
+  .welcome-nav {
+    margin-left: 16px;
+    gap: 16px;
+  }
+  .welcome-width {
+    width: calc(100% - 52px);
+  }
+  .welcome-copy {
+    padding-left: 0;
+  }
+  .welcome-copy p {
+    max-width: 23em;
+    margin: 18px 0 24px;
+    font-size: 14px;
+    line-height: 1.85;
+  }
+
+  .welcome-actions {
+    gap: 8px;
+  }
+  .welcome-actions button {
+    padding-inline: 13px;
+    font-size: 14px;
+    gap: 6px;
+  }
+  .welcome-actions svg.lucide {
+    width: 17px;
+  }
+  .welcome-cover::before {
+    width: 105%;
+    height: 245px;
+  }
+  .welcome-pair {
+    padding-block: 48px 80px;
+  }
+  .welcome-copy h1 {
+    font-size: 5.2vw;
+  }
+  .revision-demo {
+    min-height: 380px;
+  }
+  .revision-demo::before,
+  .revision-page {
+    min-height: 328px;
+  }
+  .revision-page {
+    width: 90%;
+    padding: 20px 5% 0;
+  }
+  .revision-page h2 {
+    margin-block: 14px 8px;
+    font-size: 19px;
+  }
+  .revision-page p {
+    line-height: 1.85;
+    font-size: 14px;
+  }
+  .revision-note {
+    width: 90%;
+  }
+  .revision-note p {
+    line-height: 1.65;
+    font-size: 14px;
+    margin: 10px 0 12px;
+  }
+  .welcome-features > div {
+    padding: 18px;
+  }
+  .welcome-features h2 {
+    font-size: 18px;
+  }
+  .welcome-features p {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 750px) {
+  .welcome-nav {
+    display: none;
+  }
+  .welcome-pair {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 30px;
+    padding-block: 32px 60px;
+  }
+  .welcome-copy {
+    text-align: center;
+    padding: 0;
+  }
+  .welcome-copy h1 {
+    font-size: clamp(36px, 10vw, 48px);
+    line-height: 1.25;
+  }
+  .welcome-copy p {
+    max-width: none;
+    font-size: clamp(12px, 3.63vw, 16px);
+    margin: 17px 0 19px;
+  }
+
+  .welcome-actions {
+    gap: 12px;
+    justify-content: center;
+  }
+  .welcome-actions button {
+    min-height: 44px;
+    padding: 8px 17px;
+    border-radius: 9px;
+  }
+  .welcome-sample {
+    justify-content: center;
+    margin: 6px 0 0;
+    min-height: 39px;
+  }
+  .welcome-cover::before {
+    height: clamp(180px, 44vw, 280px);
+    width: 112%;
+    background-position: right bottom;
+    left: 50%;
+  }
+  .revision-demo {
+    max-width: 435px;
+    min-height: 360px;
+  }
+  .revision-demo::before,
+  .revision-page {
+    min-height: 305px;
+  }
+  .revision-note {
+    width: 94%;
+    padding: 14px 18px;
+    border-radius: 12px;
+  }
+  .revision-demo::before {
+    transform: rotate(-6deg) translate(-3px, 5px);
+  }
+  .revision-page {
+    width: 94%;
+    left: 1%;
+    transform: rotate(-1deg);
+    padding: 18px 6% 0;
+  }
+  .revision-label {
+    font-size: 15px;
+  }
+  .revision-clip {
+    width: 22px;
+    top: -11px;
+  }
+  .revision-running {
+    padding-bottom: 9px;
+  }
+  .revision-controls {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .revision-controls button {
+    padding-inline: 10px;
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .welcome-features {
+    padding: 28px 0;
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .welcome-features > div {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 15px;
+    padding: 20px;
+  }
+  .welcome-figure {
+    grid-row: span 2;
+    width: clamp(64px, 18vw, 88px);
+    margin: 0;
+  }
+  .welcome-features p {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.65;
+  }
+  .welcome-help {
+    padding: 27px 0 max(42px, env(safe-area-inset-bottom));
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .welcome-help h2 {
+    font-size: 24px;
+  }
+  .welcome-help summary {
+    font-size: 15px;
+  }
+  .welcome-help p {
+    font-size: 14px;
+  }
+}
+@media (max-width: 520px) {
+  .welcome-width {
+    width: calc(100% - 36px);
+  }
+  .welcome-features > div {
+    padding-inline: 14px;
+    column-gap: 12px;
+  }
+}
+
+@media (max-width: 374px) {
+  .welcome-actions button {
+    padding-inline: 11px;
+  }
+  .revision-controls button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .revision-page h2 {
+    font-size: 17px;
+  }
+  .revision-page p {
+    font-size: 13px;
+  }
+}

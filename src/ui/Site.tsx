@@ -61,13 +61,19 @@ export function SiteLinks() {
   return (
     <nav className="site-links" aria-label="平台服务">
       {home && (
-        <a href={home} target="_blank" rel="noopener noreferrer" title="平台首页">
+        <a href={home} target="_blank" rel="noopener noreferrer" aria-label="平台首页" title="平台首页">
           <House />
           <span>平台首页</span>
         </a>
       )}
       {wallet && (
-        <a href={wallet} target="_blank" rel="noopener noreferrer" title="我的钱包">
+        <a
+          href={wallet}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="我的钱包"
+          title="我的钱包"
+        >
           <Wallet />
           <span>我的钱包</span>
         </a>
