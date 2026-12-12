@@ -1,5 +1,6 @@
 import { diffChars } from 'diff';
-import type { Block, RunStyle, WordRun, WordFont } from './model.ts';
+import type { Block, RunStyle, WordRun, WordFont, Span } from './model.ts';
+import { insertionStyle, spliceFormat } from './format.ts';
 
 export const readOnly = '这里含有复杂结构，可选中文字讨论，请在 Word 中调整原件。';
 
@@ -112,7 +113,9 @@ export function continueStyle(block: Block, anchor?: Pick<Block, 'word' | 'align
 }
 
 export function updateStyles(before: Block, after: Block) {
-  const source = before.word?.runs ?? before.styles;
+  // Newly inserted paragraphs have no original in the package. Their cached
+  // runs may already contain overrides; start with the paragraph font instead.
+  const source = before.format?.runs && before.word ? [] : (before.word?.runs ?? before.styles);
   if (!source) return;
   const runs =
     before.word && source.length <= 1
@@ -120,6 +123,81 @@ export function updateStyles(before: Block, after: Block) {
       : editedRuns(before, after, source);
   if (before.word) after.word = { ...before.word, runs };
   after.styles = emphasis(runs);
+}
+
+// AI changes can replace several unrelated phrases in a single selection.
+// Apply patches backwards to preserve explicit formatting in unchanged gaps.
+export function movedFormat(before: Block, after: Block, target: Span) {
+  let format = before.format;
+  if (!format?.runs) return format;
+  // Never let a repeated letter outside the selection affect the diff.
+  function selected(b: Block) {
+    const start = target.start,
+      end = target.end + b.text.length - before.text.length;
+    return {
+      ...b,
+      text: b.text.slice(start, end),
+      guards: b.guards
+        .filter((g) => g.start >= start && g.end <= end)
+        .map((g) => ({ ...g, start: g.start - start, end: g.end - start })),
+    };
+  }
+  for (const patch of patches(selected(before), selected(after)).reverse()) {
+    const start = target.start + patch.start,
+      end = target.start + patch.end;
+    const font = insertionStyle(before, start, patch.bias === 'right');
+    format = spliceFormat(format, start, patch.text.length, font, { format, end });
+  }
+  return format;
+}
+
+// Resolve only properties explicitly changed by the writer. The source
+// styles continue to determine the rest, including each script and theme.
+export function projectFormat(block: Block) {
+  const f = block.format;
+  if (!f) return;
+  const word = (block.word = { ...(block.word ?? { sizePt: 11, runs: [] }) });
+  if (f.alignment) block.alignment = f.alignment;
+  if (f.line !== undefined) {
+    word.line = f.line;
+    word.lineRule = 'auto';
+    word.linePt = undefined;
+  }
+  if (f.firstLineEm !== undefined) {
+    block.firstLineEm = word.firstLineEm = f.firstLineEm;
+    word.firstLinePt = undefined;
+  }
+  if (f.beforePt !== undefined) word.beforePt = f.beforePt;
+  if (f.afterPt !== undefined) word.afterPt = f.afterPt;
+  if (!f.runs) return;
+  const base = word.runs.length ? word.runs : (block.styles ?? oneRun(word, block.text));
+  const offsets = [0, block.text.length];
+  for (const s of [...base, ...f.runs]) offsets.push(s.start, s.end);
+  offsets.sort((a, b) => a - b);
+  const runs: WordRun[] = [];
+  let i = 0,
+    j = 0;
+  for (let k = 1; k < offsets.length; k++) {
+    const start = offsets[k - 1],
+      end = offsets[k];
+    if (start === end) continue;
+    while (base[i]?.end <= start) i++;
+    while (f.runs[j]?.end <= start) j++;
+    const source = base[i]?.start <= start ? base[i] : undefined;
+    const patch = f.runs[j]?.start <= start ? f.runs[j] : undefined;
+    const vertical = patch?.vertical ?? source?.vertical;
+    const run: WordRun = {
+      ...source,
+      ...patch,
+      start,
+      end,
+      vertical: vertical === 'baseline' ? undefined : vertical,
+    };
+    if (patch?.font) run.eastAsia = patch.font;
+    addStyle(runs, run);
+  }
+  word.runs = runs;
+  block.styles = emphasis(runs);
 }
 
 // Match Core's insertion affinity, keeping existing spans around each

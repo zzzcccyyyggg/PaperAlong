@@ -119,7 +119,9 @@ export function Records({
   const groups = Map.groupBy(records, (record) => record.room);
   const changes = book.blocks.flatMap((after) => {
     const before = book.original(after);
-    return before?.text === after.text ? [] : [{ after, before }];
+    const cell = after.cell;
+    if (cell && cell.table < 0 && (cell.row || cell.col)) return [];
+    return before?.text === after.text && !after.format ? [] : [{ after, before }];
   });
   const ids = new Set(book.blocks.map((b) => b.id));
   const removed = book.file.blocks.filter((b) => !ids.has(b.id));
@@ -224,7 +226,7 @@ export function Records({
         <>
           <p className="hint">
             {removed.length
-              ? '撤销可以一起恢复本次合并或删除的内容。还原只替换对应的文字。'
+              ? '撤销可以一起恢复本次合并或删除的内容。还原会恢复对应的文字和格式。'
               : '与打开时的原稿比较。可以逐处查看和还原。'}
           </p>
           {removed.map((block) => (
@@ -242,13 +244,34 @@ export function Records({
                 </button>
                 <button onClick={() => restore(after)}>
                   <RotateCcw />
-                  {before ? '还原' : '移除新增内容'}
+                  {before ? '还原' : after.cell ? '删除表格' : '移除新增内容'}
                 </button>
               </div>
-              <Comparison
-                before={before ? displayText(targetFor(before)) : ''}
-                after={displayText(targetFor(after))}
-              />
+              {!before && after.cell ? (
+                <p className="record-summary">新建表格</p>
+              ) : (
+                <>
+                  {after.format && (
+                    <p className="record-summary">
+                      已修改
+                      {after.format.tableBorder || after.format.tableWidth
+                        ? '表格'
+                        : after.format.cellFill
+                          ? '单元格'
+                          : '文字'}
+                      格式
+                    </p>
+                  )}
+                  {before?.text === after.text ? (
+                    <p className="record-summary">{displayText(targetFor(after))}</p>
+                  ) : (
+                    <Comparison
+                      before={before ? displayText(targetFor(before)) : ''}
+                      after={displayText(targetFor(after))}
+                    />
+                  )}
+                </>
+              )}
               {before && (
                 <NumberCheck before={targetFor(before).original} after={targetFor(after).original} />
               )}
@@ -259,7 +282,7 @@ export function Records({
         <div className="empty">
           <History />
           <strong>正文与原稿一致</strong>
-          <p>应用修改后，可在这里逐段对照和还原。</p>
+          <p>应用修改后，可在这里对照和还原。</p>
         </div>
       )}
     </section>

@@ -1,4 +1,5 @@
 import { strToU8, unzipSync, zipSync } from 'fflate';
+import type { SavedFormat } from '../document/format.ts';
 import {
   MAX_FILE,
   Manuscript,
@@ -34,12 +35,14 @@ type Anchor = { index: number; quote: string } & (
   | { archived: boolean; passage: { start: number; end: number; lastIndex: number } }
   | { archived: false; start: number; end: number }
 );
-// Non-null edits use final positions, as in previous workspaces. A deleted
-// paragraph has no final position. Store its checked index in the source,
-// inside the mandatory edits list so old readers reject unsupported joins.
+// All positions refer to the final document except deleted source blocks.
+// Old v4 readers ignore new fields on insertions, but reject unknown edits.
+// Keep a required cell count here so they cannot flatten tables into prose.
 type SavedEdit =
   | { index: number; before: string; after: string }
-  | { originalIndex: number; before: string; after: null };
+  | { originalIndex: number; before: string; after: null }
+  | SavedFormat
+  | { tableCells: number };
 type SavedSession = {
   version: 1 | 2 | 3 | 4;
   insertions?: Insertion[];
@@ -148,7 +151,31 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
     const { blocks } = book;
     requireValid(m.insertions === undefined || (m.version === 4 && Array.isArray(m.insertions)));
     const removed = new Set<number>();
+    const formats: SavedFormat[] = [];
+    let tableCells = 0;
     for (const edit of m.edits) {
+      if ('tableCells' in edit) {
+        requireValid(
+          m.version === 4 &&
+            book.file.format === 'docx' &&
+            !tableCells &&
+            Number.isSafeInteger(edit.tableCells) &&
+            edit.tableCells > 0 &&
+            Object.keys(edit).length === 1,
+        );
+        tableCells = edit.tableCells;
+        continue;
+      }
+      if ('format' in edit) {
+        requireValid(
+          m.version === 4 &&
+            book.file.format === 'docx' &&
+            'index' in edit &&
+            Object.keys(edit).length === 2,
+        );
+        formats.push(edit);
+        continue;
+      }
       if (edit.after !== null) continue;
       const { originalIndex, before } = edit;
       requireValid(
@@ -160,10 +187,11 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       );
       removed.add(originalIndex);
     }
+    requireValid((m.insertions?.filter((item) => item.cell !== undefined).length ?? 0) === tableCells);
     if (m.insertions || removed.size) book.loadInsertions(m.insertions ?? [], removed);
     const changed = new Set<number>();
     for (const edit of m.edits) {
-      if (edit.after === null) continue;
+      if ('tableCells' in edit || 'format' in edit || edit.after === null) continue;
       const { index, before, after } = edit;
       requireValid(
         isIndex(index, blocks) &&
@@ -178,6 +206,7 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       book.apply(t, after, m.version === 4);
     }
     // Offsets refer to the edited text, including shifts of protected fields.
+    if (formats.length) book.loadFormats(formats);
     if (m.composition !== undefined) {
       requireValid(m.version === 4);
       validateComposition(m.composition, book);
@@ -374,19 +403,24 @@ export function saveSession({
   }
   const { file } = book;
   const insertions: Insertion[] = [];
-  const edits: SavedEdit[] = book.blocks.flatMap((b, index) => {
+  const edits: SavedEdit[] = [];
+  let tableCells = 0;
+  book.blocks.forEach((b, index) => {
+    if (b.format) edits.push({ index, format: b.format });
     const original = book.original(b);
     if (!original) {
-      insertions.push({ index, text: b.text });
-      return [];
+      if (b.cell) tableCells++;
+      insertions.push({ index, text: b.text, cell: b.cell });
+      return;
     }
-    if (b.text === original.text) return [];
+    if (b.text === original.text) return;
     const before = targetFor(original).original,
       after = targetFor(b).original;
     if (checkBlockText(targetFor(original), after, true))
       throw Error('文字过长或含有无法重新导入的特殊标记，请先导出普通副本。');
-    return [{ index, before, after }];
+    edits.push({ index, before, after });
   });
+  if (tableCells) edits.push({ tableCells });
   file.blocks.forEach((block, originalIndex) => {
     if (!indices.has(block.id))
       edits.push({ originalIndex, before: targetFor(block).original, after: null });
@@ -397,7 +431,7 @@ export function saveSession({
     // silently drop inserted text, in-progress writing or citation metadata.
     version:
       insertions.length ||
-      edits.some((edit) => !edit.after?.trim()) ||
+      edits.some((edit) => !('after' in edit) || !edit.after?.trim()) ||
       composition ||
       (selected && 'passage' in selected) ||
       notes.some((note) => note.target.passage) ||

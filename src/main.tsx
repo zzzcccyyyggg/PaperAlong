@@ -63,6 +63,8 @@ import {
   type Session,
 } from './workspace/session';
 import { Reader, Original } from './ui/Reader';
+import { WordTools } from './ui/WordTools';
+import { matches, type TypingFormat } from './ui/wordFormatView';
 import { flushSync } from 'react-dom';
 import { textRange, passageAt, type Editing, type Caret } from './ui/body';
 import { currentPassage, replaceSelection } from './document/passage';
@@ -553,17 +555,21 @@ function Workspace({
     setModal('quick');
   }
   const ime = useRef(false);
+  const typingFormat = useRef<TypingFormat>(undefined);
   const locked = inlineEditing;
   const editing: Editing = {
     ime,
     tip: setMessage,
     replace(p, value, typing) {
       if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
-      const caret = book.replaceRange(p.first, p.start, p.last, p.end, value, typing);
+      const font = matches(p, typingFormat.current) ? typingFormat.current?.style : undefined;
+      const caret = book.replaceRange(p.first, p.start, p.last, p.end, value, typing, font);
+      typingFormat.current = font && value ? { ...caret, style: font } : undefined;
       flushSync(() => afterChange(false, false, undefined, true));
       return caret;
     },
     history(undo) {
+      typingFormat.current = undefined;
       const changed = undo ? book.undo() : book.redo();
       if (!changed) return;
       flushSync(() => afterChange(false, false, undefined, true));
@@ -819,6 +825,10 @@ function Workspace({
   function afterChange(accepted = false, keepSide = false, next?: Target, stay = false) {
     const edit = book.lastEdit;
     if (!edit) return;
+    if (edit.formatting) {
+      refresh((v) => v + 1);
+      return;
+    }
     setHandoff(undefined);
     for (const change of edit.passages ?? (edit.structural ? [] : [edit])) {
       discussions.changed(change, accepted && !edit.structural);
@@ -841,9 +851,7 @@ function Workspace({
       });
     }
     const target = next ?? edit.after;
-    setSelection(
-      stay || !target.block.text.trim() || target.start === target.end ? undefined : target,
-    );
+    setSelection(stay || !target.block.text.trim() || target.start === target.end ? undefined : target);
     setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
     if (!stay) window.getSelection()?.removeAllRanges();
@@ -910,6 +918,7 @@ function Workspace({
     setMessage('已在正文末尾添加参考文献');
   }
   function restore(block: Block) {
+    if (block.cell && block.cell.table < 0 && !confirm('删除整张表格及其内容？可以撤销。')) return;
     try {
       book.restore(block);
       afterChange(false, true);
@@ -919,6 +928,7 @@ function Workspace({
     }
   }
   function history(undo: boolean) {
+    typingFormat.current = undefined;
     const changed = undo ? book.undo() : book.redo();
     if (changed) {
       afterChange();
@@ -1300,6 +1310,25 @@ function Workspace({
             </button>
           </div>
         </div>
+        {isWord && !preview && (
+          <WordTools
+            book={book}
+            selection={selection}
+            scroll={scroll}
+            typing={typingFormat}
+            clearSelection={() => setSelection(undefined)}
+            ime={ime}
+            version={version}
+            locked={locked}
+            tip={setMessage}
+            changed={(target) =>
+              flushSync(() => {
+                afterChange(false, false, undefined, true);
+                setSelection(target);
+              })
+            }
+          />
+        )}
         {preview ? (
           <Original data={preview} tex={!isWord} />
         ) : (
@@ -1781,6 +1810,9 @@ function Workspace({
                 下载带修订标记的 Word 副本
                 <ChevronRight />
               </button>
+            )}
+            {isWord && book.blocks.some((b) => b.format || (b.cell && b.cell.table < 0)) && (
+              <p className="hint">带修订的副本会标记文字增删。格式调整和新建表格直接写入副本。</p>
             )}
             {typeof navigator.share === 'function' && (
               <button

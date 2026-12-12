@@ -22,7 +22,7 @@ Open [the local workspace](http://127.0.0.1:4173). The server listens on loopbac
 
 1. Click in the manuscript and type. Select text to replace it or ask AI for help. Use **编辑** or **手写建议** to draft a change and inspect the diff.
 2. In the example, try **逐处选择** to keep only part of the suggestion. **应用修改** applies your choice. Undo and redo work at the manuscript level.
-3. Select **导出副本** to download a copy. For DOCX you can choose a copy with native Word revisions. Private notes are available as a separate text download.
+3. Select **导出副本** to download a copy. For DOCX you can track text insertions and deletions as native Word revisions. Private notes are available as a separate text download.
 
 For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
 
@@ -46,7 +46,16 @@ Click or tap in **正文** to place the caret and start writing. Enter starts a 
 
 When you open a DOCX, **正文** shows editable pages using the paper dimensions and margins in the file. The workspace reads the manuscript's fonts, sizes, colors, line spacing, alignment and indents. It also displays common table widths, borders and shading, plus recognizable header and footer text and page numbers.
 
-Desktop and mobile both start with **适应宽度** (fit width). Select **缩放** or the current percentage to zoom the whole page while retaining the original font sizes and line spacing. Use **版式** for a read-only check with the document engine, then return to **正文** to keep writing.
+Use the toolbar above the page on desktop or mobile. On narrow screens, tap **…** for **更多格式** (more formatting options).
+
+- **Format text.** Select text or set the font, size and color before typing. Choose a preset size or enter a point value. To turn H2O into H₂O, select the 2 and choose **下标** (subscript). The toolbar also offers superscript and strikethrough. Use Ctrl or ⌘ with B, I or U for bold, italic or underline.
+- **Adjust spacing.** Place the caret or select several lines, then choose an alignment. Open **行距和缩进** to set line spacing, first-line indentation and spacing before and after the text.
+- **Insert a table.** Click in the text outside a table, then open **表格**. Choose a size on the grid or enter the row and column counts and select **插入表格**. Use `Tab` and `Shift + Tab` to move between cells. Click in the new table to resize it (**调整行列**), continue writing below it (**表后写作**) or delete it (**删除表格**). Move text out of any cells you plan to remove before shrinking the table.
+- **Style a table.** Click a cell to type in it. Open **表格** to set cell shading, change the width of the whole table or choose a grid, a three-line table or no borders. Imported Word tables support these edits and retain their rows, columns and merged cells.
+
+**The tracked Word copy marks text insertions and deletions.** Both Word copies apply formatting and new tables, including their contents, directly. To reverse those changes, use the workspace's undo or change history before exporting.
+
+Desktop and mobile both start with **适应宽度** (fit width). Select **缩放** or the current percentage to zoom the whole page without changing font sizes or line spacing in the file. Use **版式** for a read-only check with the document engine, then return to **正文** to keep writing.
 
 The browser paginates the text using available fonts. A substitute font can change wrapping and page breaks. Complex tables, floating objects, header and footer graphics, and custom page numbering can look different or be missing. Neither view guarantees a pixel-perfect match with Microsoft Word. Check the exported file in the target application before submission.
 
@@ -82,7 +91,7 @@ Tap the page and type. To try wording before committing it, **打草稿** and th
 4. **交给 AI** previews your draft in the active conversation. Sending a message sends that draft. The draft replaces the candidate for that message. Returning to writing, changing conversations or closing the assistant clears the attachment.
 5. In local mode, save a private workspace before closing or refreshing. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
 
-On desktop, use the focus editor button or `Shift + F2` for the same workflow. Use an up-to-date client on both devices for workspaces with blank lines, merged text or selections containing paragraph breaks.
+On desktop, use the focus editor button or `Shift + F2` for the same workflow. Both private workspaces and cloud projects preserve Word formatting changes and new tables. Update both devices before switching between them. Older clients will refuse to open workspaces containing these edits.
 
 ## Read on a phone
 
@@ -101,7 +110,7 @@ On a phone use a browser that can open local HTML files or host the app behind a
 - On desktop, select text and press `F2` to edit the selection separately. In the inline editor, apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`.
 - Changing the selection keeps your current conversation open. Use **+** to start a separate discussion about the same passage. Switch conversations in the drop-down without losing the selection. The pencil button lets you rename or delete a conversation.
 - In **记录**, choose **对话** to resume a conversation, including an unsent draft or pending suggestion. Replies stay with the passage that started the request. If the original wording has changed, older suggestions are available for reference only.
-- Choose **记录 → 修改记录** to compare changes with the original. Use **还原** to restore the displayed text or **移除新增内容** to remove an addition. Use **撤销** to reverse a recent merge or deletion in one step. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
+- Choose **记录 → 修改记录** to compare changes with the original. Use **还原** to restore the original text and formatting together, **移除新增内容** to remove added text or **删除表格** to delete a new table. Use **撤销** to reverse a recent merge or deletion in one step. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
 
 ![Compare changes with the original document](docs/changes.png)
 

@@ -4,6 +4,7 @@ import katex from 'katex';
 import { flushSync } from 'react-dom';
 import type { CSSProperties } from 'react';
 import { bindBody, moveCaret, passageAt, textRange, type Editing } from './body';
+import { cellView } from './wordFormatView';
 import { useWordPages, wordText, wordParagraph, wordRow } from './wordPages';
 import type { WordLayout } from '../document/wordLayout';
 import { quotePassage } from '../document/passage';
@@ -213,6 +214,7 @@ const Line = memo(function Line({
   block: Block;
   active?: Target;
   noted: boolean;
+  appearance?: Block['word'];
 }) {
   const Tag =
     block.kind === 'title'
@@ -370,6 +372,7 @@ export function Reader({
       <Line
         key={block.id + '@' + (epochs.current.get(block) ?? 0)}
         block={block}
+        appearance={block.word}
         active={!partial && active?.block === block ? active : undefined}
         sources={sources}
         noted={noted.has(block.id)}
@@ -409,7 +412,12 @@ export function Reader({
       append(
         b,
         <div key={'table' + b.cell.table} className="table-scroll">
-          <table style={table?.style}>
+          <table
+            style={{
+              ...table?.style,
+              ...(b.format?.tableWidth ? { width: b.format.tableWidth + '%' } : {}),
+            }}
+          >
             {table?.columns.length ? (
               <colgroup>
                 {table.columns.map((w, n) => (
@@ -424,7 +432,12 @@ export function Reader({
                     const spec = table?.cells[j]?.[k];
                     if (spec?.rowSpan === 0) return null;
                     return (
-                      <td key={k} rowSpan={spec?.rowSpan} colSpan={spec?.colSpan} style={spec?.style}>
+                      <td
+                        key={k}
+                        rowSpan={spec?.rowSpan}
+                        colSpan={spec?.colSpan}
+                        style={cellView(b, cell[0], j, rows.length, spec)}
+                      >
                         {cell.map(line)}
                       </td>
                     );
@@ -472,7 +485,7 @@ export function Reader({
               !editor &&
               e.target === e.currentTarget &&
               !e.nativeEvent.isComposing &&
-              /^(Arrow.*|Home|End|PageUp|PageDown|Escape)$/.test(e.key) &&
+              /^(Arrow.*|Home|End|PageUp|PageDown|Escape|Tab)$/.test(e.key) &&
               getSelection()?.isCollapsed
             )
               onCaret();

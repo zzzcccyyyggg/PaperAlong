@@ -25,6 +25,9 @@ import {
 import { buildStyleCascadeTable, type StyleCascadeTable } from '@docx-editor.dev/core/layout';
 import { projectStyles, defaultBodyStyle } from './wordStyles.ts';
 import { readWordLayout } from './wordLayout.ts';
+import { checkedFormat } from './format.ts';
+import { applyWordFormatting } from './wordFormatting.ts';
+import { isNewCell, writeWordTables } from './wordTables.ts';
 import { patches, readOnly } from './wordChanges.ts';
 import { openable, type Block, type DocumentFile, type Guard, type Span } from './model.ts';
 
@@ -412,6 +415,8 @@ function writeParagraphs(
   current: Block[],
   originals: Map<string, WordBlock>,
   removed: WordBlock[],
+  ids: Map<string, string>,
+  beforeTable: ReadonlySet<string>,
   revision?: { author: string; date: string },
 ) {
   const part = pkg.parts.get(pkg.mainDocumentPart)!;
@@ -429,7 +434,7 @@ function writeParagraphs(
   if (!empty.ok) throw Error('无法在此处换行。');
   const children: OoxmlNode[] = [];
   const inserts: {
-    mark: string;
+    mark?: string;
     paragraphId: string;
     text: string;
     restoreStyle?: string;
@@ -437,6 +442,9 @@ function writeParagraphs(
   }[] = [];
   const positions = new Map(current.map((block, i) => [block.id, i]));
   let blank = false;
+  // A join strikes the previous mark. Keep the struck source paragraphs
+  // beside their predecessor, ahead of any prose written after a new table.
+  const afterTable: OoxmlNode[] = [];
   for (const [position, item] of body.children.entries()) {
     if (deleted.has(item.id)) {
       // On acceptance Word keeps the last paragraph's mark. Carry the
@@ -444,6 +452,7 @@ function writeParagraphs(
       if (revision) children.push(preserveBlank(item, blank));
       continue;
     }
+    if (afterTable.length) children.push(...afterTable.splice(0));
     const index = positions.get(item.id);
     blank = index !== undefined && !current[index].text.trim();
     children.push(preserveBlank(item, blank));
@@ -451,6 +460,10 @@ function writeParagraphs(
     // Rejecting a break merges into the paragraph on its right. Preserve
     // custom styles and sections by leaving those original marks alone.
     if (!current[index + 1] || originals.has(current[index + 1].id)) continue;
+    let end = index;
+    while (current[end + 1] && !originals.has(current[end + 1].id) && !beforeTable.has(current[end].id))
+      end++;
+    const tableFollows = beforeTable.has(current[end].id);
     const props = child(item, 'pPr');
     const style = continuation(item, originals.get(item.id)!);
     const styled = !style?.sameMark && props && elements(props).length > 0;
@@ -461,25 +474,38 @@ function writeParagraphs(
       revision &&
       styled &&
       elements(props).length === 1 &&
-      body.children[position + 1]?.kind !== 'paragraph'
+      (tableFollows || body.children[position + 1]?.kind !== 'paragraph')
         ? attr(child(props, 'pStyle'))
         : undefined;
     let previous = item.id;
     for (let j = index + 1; j < current.length && !originals.has(current[j].id); j++) {
       const node = empty.part.root.children[inserts.length];
-      blank = !current[j].text.trim();
-      children.push(preserveBlank(node, blank));
-      const last = !current[j + 1] || originals.has(current[j + 1].id);
+      ids.set(current[j].id, node.id);
+      const isBlank = !current[j].text.trim();
+      if (j > end) afterTable.push(preserveBlank(node, isBlank));
+      else {
+        blank = isBlank;
+        children.push(preserveBlank(node, blank));
+      }
+      // Rejecting an inserted mark merges into the block on its right.
+      // Never place it directly before a table: that would swallow cell text.
+      let mark: string | undefined = previous;
+      if (beforeTable.has(current[j - 1].id)) mark = undefined;
+      else if (j <= end && styled && !tailStyle && !deleted.has(body.children[position + 1]?.id)) {
+        if (!tableFollows) mark = node.id;
+        else if (j === index + 1) mark = undefined;
+      }
       inserts.push({
-        mark: styled && !tailStyle && !deleted.has(body.children[position + 1]?.id) ? node.id : previous,
+        mark,
         paragraphId: node.id,
         text: current[j].text,
         style,
-        restoreStyle: last ? tailStyle : undefined,
+        restoreStyle: j === end ? tailStyle : undefined,
       });
       previous = node.id;
     }
   }
+  children.push(...afterTable);
   if (inserts.length !== count) throw Error('新增内容的位置已变化。');
   const result = replaceChildren(part, body.id, children);
   if (!result.ok) throw Error('无法安全写入新增内容。');
@@ -510,6 +536,7 @@ function writeParagraphs(
       }
       if (
         revision &&
+        mark &&
         !ctx.apply({ op: 'setParagraphMarkRevision', paragraphId: mark, kind: 'ins', revision })
       )
         return;
@@ -562,10 +589,11 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
   );
   const blocks = readBody(part, locked, pkg, cascade);
   const originals = new Map(blocks.map((b) => [b.id, b]));
+  const wordLayout = readWordLayout(pkg, part, blocks, cascade);
   return {
     format: 'docx',
     name,
-    wordLayout: readWordLayout(pkg, part, blocks, cascade),
+    wordLayout,
     wordDefault: defaultBodyStyle(cascade),
     blocks,
     export(current, tracked) {
@@ -577,7 +605,8 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
       if (removed.some((b) => b.noMergeBefore || b.guards.length || b.cell || b.readonly || b.noInsert))
         throw Error('此处包含特殊的 Word 结构，无法安全合并。');
       const structural = removed.length || current.length !== blocks.length;
-      if (!modified.length && !structural) return bytes;
+      if (!modified.length && !structural && !current.some((b) => b.format)) return bytes;
+      for (const [i, b] of current.entries()) if (b.format) checkedFormat(b, current[i - 1], b.format);
       const store = new TreeDocumentStore(pkg);
       const revision = tracked ? { author: 'PaperAlong', date: new Date().toISOString() } : undefined;
       for (const block of modified) {
@@ -615,11 +644,21 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
           throw new Error('无法安全写回所选文字，请撤销这次修改并缩小选区。');
         }
       }
-      const output = writeOoxmlPackage(
-        structural || modified.some((b) => !b.text.trim())
-          ? writeParagraphs(store.package, current, originals, removed, revision)
-          : store.package,
-      );
+      // New blocks have workspace IDs. Track their generated OOXML IDs
+      // while inserting prose and tables, then format the final wording.
+      const ids = new Map<string, string>();
+      const beforeTable = new Set<string>();
+      const prose = current.filter((b, i) => {
+        if (!isNewCell(b)) return true;
+        if (i && !current[i - 1].cell) beforeTable.add(current[i - 1].id);
+        return false;
+      });
+      const body =
+        removed.length || prose.length !== blocks.length || modified.some((b) => !b.text.trim())
+          ? writeParagraphs(store.package, prose, originals, removed, ids, beforeTable, revision)
+          : store.package;
+      const tables = writeWordTables(body, current, ids, wordLayout);
+      const output = writeOoxmlPackage(applyWordFormatting(tables, current, ids));
       const reopened = openHeadlessDocument(output);
       if (
         !reopened.ok ||
@@ -654,7 +693,9 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
             )
           )
             return true;
-          if (!before) return b.beforeRevisions !== (tracked && after.text ? '' : undefined);
+          if (b.cell?.row !== after.cell?.row || b.cell?.col !== after.cell?.col) return true;
+          if (!before)
+            return b.beforeRevisions !== (tracked && after.text && !isNewCell(after) ? '' : undefined);
           if (after.text === before.text) return b.beforeRevisions !== before.beforeRevisions;
           return tracked ? b.beforeRevisions !== before.text : b.beforeRevisions !== undefined;
         });

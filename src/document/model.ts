@@ -1,4 +1,21 @@
-import { continueStyle, updateStyles } from './wordChanges.ts';
+import { continueStyle, updateStyles, movedFormat, projectFormat } from './wordChanges.ts';
+import {
+  checkDimensions,
+  checkedCell,
+  checkedFormat,
+  checkTables,
+  insertionStyle,
+  overlay,
+  paragraphOf,
+  sameCell,
+  spliceFormat,
+  splitPatch,
+  validateFont,
+  type FontPatch,
+  type FormatPatch,
+  type SavedFormat,
+  type WordFormat,
+} from './format.ts';
 
 export type Span = { start: number; end: number };
 export interface Guard extends Span {
@@ -55,6 +72,7 @@ export interface Block {
   // Presentation only. Run boundaries never add model offsets or guard tokens.
   styles?: RunStyle[];
   word?: WordParagraph;
+  format?: WordFormat;
   alignment?: 'left' | 'right' | 'center' | 'justify';
   firstLineEm?: number;
   readonly?: string;
@@ -155,6 +173,7 @@ export function applyCandidate(
   candidate: string,
   original = block,
   allowBlank = false,
+  overrides?: { format?: WordFormat },
 ): Block {
   if (target.block !== block) throw new Error('原文已经变化。请重新选择，以免覆盖最新内容。');
   const error = checkBlockText(target, candidate, allowBlank);
@@ -180,6 +199,12 @@ export function applyCandidate(
   // Base formatting on the same source as DOCX export and private workspace
   // recovery, even after several edits or a replacement of an entire run.
   updateStyles(original, after);
+  if (overrides?.format || block.format) {
+    const format = overrides ? overrides.format : movedFormat(block, after, target);
+    if (format) after.format = format;
+    else delete after.format;
+    projectFormat(after);
+  }
   return after;
 }
 
@@ -188,6 +213,7 @@ export type Edit = {
   before: Target;
   after: Target;
   structural?: true;
+  formatting?: true;
   passages?: Edit[];
   kept?: Kept[];
 };
@@ -198,8 +224,21 @@ type Change = Edit & {
   // The end of the cut in the original last paragraph.
   cutEnd?: number;
   typedAt?: number;
+  appearances?: AppearanceChange[];
 };
-export type Insertion = { index: number; text: string };
+const appearanceKeys = ['word', 'styles', 'format', 'alignment', 'firstLineEm'] as const;
+type Appearance = Pick<Block, (typeof appearanceKeys)[number]>;
+type AppearanceChange = { block: Block; before: Appearance; after: Appearance };
+function appearance(block: Block): Appearance {
+  return Object.fromEntries(
+    appearanceKeys.filter((k) => Object.hasOwn(block, k)).map((k) => [k, block[k]]),
+  );
+}
+function applyAppearance(block: Block, values: Appearance) {
+  for (const key of appearanceKeys) if (!Object.hasOwn(values, key)) delete block[key];
+  Object.assign(block, values);
+}
+export type Insertion = { index: number; text: string; cell?: Block['cell'] };
 
 // New paragraphs are plain text in memory. Only the TeX exporter escapes
 // them. A user typing a percent sign should never create a source comment.
@@ -318,20 +357,29 @@ export class Manuscript {
   readonly blocks: Block[];
   private readonly indices = new Map<string, number>();
   private readonly originals = new Map<string, Block>();
+  private readonly initial = new WeakMap<Block, Block>();
   // Keep notes and discussions attached to removed text navigable, without
   // reattaching them to a new paragraph that happens to use the same words.
   private readonly detached = new Map<string, string>();
   private serial = 0;
+  private tableSerial = 0;
+  private readonly loadedTableIds = new Set<number>();
   private past: Change[] = [];
   private future: Change[] = [];
-  private saved: Block[];
+  private saved: Pick<Block, 'id' | 'text' | 'format'>[] = [];
   lastEdit?: Edit;
 
   constructor(file: DocumentFile) {
     this.file = file;
-    this.blocks = file.blocks.slice();
-    this.saved = this.blocks.slice();
-    file.blocks.forEach((b) => this.originals.set(b.id, b));
+    // Text identity anchors notes, conversations and in-flight responses.
+    // Presentation can change in place; never mutate the source snapshots.
+    this.blocks = file.blocks.map((b) => {
+      const live = { ...b };
+      this.initial.set(b, live);
+      this.originals.set(b.id, b);
+      return live;
+    });
+    this.markSaved();
     this.reindex();
   }
   private reindex() {
@@ -341,7 +389,13 @@ export class Manuscript {
   get dirty() {
     return (
       this.blocks.length !== this.saved.length ||
-      this.blocks.some((b, i) => b.id !== this.saved[i].id || b.text !== this.saved[i].text)
+      this.blocks.some(
+        (b, i) =>
+          b.id !== this.saved[i].id ||
+          b.text !== this.saved[i].text ||
+          (b.format !== this.saved[i].format &&
+            JSON.stringify(b.format) !== JSON.stringify(this.saved[i].format)),
+      )
     );
   }
   get canUndo() {
@@ -357,7 +411,7 @@ export class Manuscript {
     this.markSaved();
   }
   markSaved() {
-    this.saved = this.blocks.slice();
+    this.saved = this.blocks.map(({ id, text, format }) => ({ id, text, format }));
     const latest = this.past.at(-1);
     if (latest) latest.typedAt = undefined;
   }
@@ -369,17 +423,38 @@ export class Manuscript {
     return this.originals.get(block.id);
   }
   canInsertAfter(block: Block) {
+    block = this.initial.get(block) ?? block;
     return !block.readonly && !block.cell && !block.noInsert && this.get(block.id) === block;
   }
   private identify(b: Block, anchor: Block) {
     const source = this.original(anchor) ?? anchor;
-    continueStyle(b, source.kind === 'prose' ? source : this.file.wordDefault);
+    if (b.cell) continueStyle(b, this.file.wordDefault ?? { word: { runs: [], sizePt: 11 } });
+    else continueStyle(b, source.kind === 'prose' ? source : this.file.wordDefault);
     b.id = 'added-' + ++this.serial;
     return b;
   }
   insertAfter(block: Block, text: string) {
-    if (!this.canInsertAfter(block)) throw Error('请在可编辑的正文中继续写作。');
-    const added = paragraphs(text).map((b) => this.identify(b, block));
+    block = this.initial.get(block) ?? block;
+    const at = this.indices.get(block.id)!;
+    const afterTable =
+      block.cell &&
+      block.cell.table < 0 &&
+      this.blocks[at] === block &&
+      this.blocks[at + 1]?.cell?.table !== block.cell.table;
+    if (!afterTable && !this.canInsertAfter(block)) throw Error('请在可编辑的正文中继续写作。');
+    let anchor = at;
+    while (afterTable && this.blocks[anchor].cell) anchor--;
+    const lines = afterTable && !text ? [makeParagraph('', '')] : paragraphs(text);
+    const source = this.blocks[anchor];
+    const added = lines.map((b) => {
+      this.identify(b, source);
+      const paragraph = source.kind === 'prose' ? paragraphOf(source.format) : {};
+      if (Object.keys(paragraph).length) {
+        b.format = paragraph;
+        projectFormat(b);
+      }
+      return b;
+    });
     if (!added.length) throw Error('请先输入内容。');
     return this.push({
       structural: true,
@@ -389,9 +464,160 @@ export class Manuscript {
       after: targetFor(added[0]),
     });
   }
+  private requireWord() {
+    if (this.file.format !== 'docx') throw Error('请在 Word 文稿中调整格式或表格。');
+  }
+  private formatChanges(formats: SavedFormat[]) {
+    this.requireWord();
+    const seen = new Set<number>();
+    const changes: AppearanceChange[] = [];
+    for (const { index, format } of formats) {
+      const block = this.blocks[index];
+      if (!Number.isSafeInteger(index) || !block || seen.has(index)) throw Error('格式位置无效或重复。');
+      seen.add(index);
+      const next = checkedFormat(block, this.blocks[index - 1], format);
+      if (JSON.stringify(block.format) === JSON.stringify(next)) continue;
+      const changed = { ...block, format: next };
+      projectFormat(changed);
+      changes.push({ block, before: appearance(block), after: appearance(changed) });
+    }
+    return changes;
+  }
+  loadFormats(formats: SavedFormat[]) {
+    if (!Array.isArray(formats)) throw Error('格式记录无效。');
+    if (formats.length)
+      for (const { block, after } of this.formatChanges(formats)) applyAppearance(block, after);
+  }
+  formatRange(first: Block, start: number, last: Block, end: number, patch: FormatPatch) {
+    this.requireWord();
+    first = this.initial.get(first) ?? first;
+    last = this.initial.get(last) ?? last;
+    const index = this.indices.get(first.id)!,
+      to = this.indices.get(last.id)!;
+    if (
+      this.blocks[index] !== first ||
+      this.blocks[to] !== last ||
+      index > to ||
+      !validOffset(first, start) ||
+      !validOffset(last, end) ||
+      (first === last && start > end)
+    )
+      throw Error('原文或光标位置已变化，请重新选择。');
+    const { font, paragraph, cellFill, table } = splitPatch(patch);
+    const tableStyle = Object.keys(table).length > 0;
+    const changes = new Map<number, WordFormat>();
+    for (let i = index; i <= to; i++) {
+      const b = this.blocks[i];
+      if (b.readonly) throw Error(b.readonly);
+      if ((tableStyle || cellFill !== undefined) && (!b.cell || b.cell.table !== first.cell?.table))
+        throw Error('请选择同一张表格中的单元格。');
+      const format = overlay(
+        b,
+        i === index ? start : 0,
+        i === to ? end : b.text.length,
+        font,
+        paragraph,
+      );
+      if (format) changes.set(i, format);
+      if (cellFill !== undefined && (i === index || !sameCell(this.blocks[i - 1], b))) {
+        let j = i;
+        while (sameCell(this.blocks[j - 1], b)) j--;
+        changes.set(j, { ...(changes.get(j) ?? this.blocks[j].format), cellFill });
+      }
+    }
+    if (tableStyle) {
+      let head = index;
+      while (this.blocks[head - 1]?.cell?.table === first.cell!.table) head--;
+      changes.set(head, { ...(changes.get(head) ?? this.blocks[head].format), ...table });
+    }
+    const appearances = this.formatChanges(
+      Array.from(changes, ([index, format]) => ({ index, format })),
+    );
+    if (!appearances.length) this.lastEdit = undefined;
+    else
+      this.push({
+        index,
+        structural: true,
+        formatting: true,
+        appearances,
+        before: targetFor(first, start, start),
+        after: targetFor(last, end, end),
+      });
+    return first;
+  }
+  private cell(anchor: Block, table: number, row: number, col: number) {
+    return this.identify({ ...makeParagraph('', ''), kind: 'cell', cell: { table, row, col } }, anchor);
+  }
+  insertTable(after: Block, rows: number, cols: number) {
+    this.requireWord();
+    after = this.initial.get(after) ?? after;
+    if (!this.canInsertAfter(after)) throw Error('请将光标放到表格外的正文。');
+    checkDimensions(rows, cols);
+    while (this.loadedTableIds.has(this.tableSerial - 1)) this.tableSerial--;
+    const id = --this.tableSerial;
+    const added = Array.from({ length: rows * cols }, (_, i) =>
+      this.cell(after, id, Math.floor(i / cols), i % cols),
+    );
+    return this.push({
+      index: this.indices.get(after.id)! + 1,
+      structural: true,
+      added,
+      before: targetFor(after),
+      after: targetFor(added[0]),
+    });
+  }
+  private tableRange(cell: Block) {
+    this.requireWord();
+    const table = cell.cell?.table;
+    let start = this.indices.get(cell.id)!;
+    if (table == null || table >= 0 || this.blocks[start] !== cell)
+      throw Error('只能调整本次新增的表格。');
+    let end = start + 1;
+    while (this.blocks[start - 1]?.cell?.table === table) start--;
+    while (this.blocks[end]?.cell?.table === table) end++;
+    return { index: start, removed: this.blocks.slice(start, end), table };
+  }
+  resizeTable(cell: Block, rows: number, cols: number) {
+    const { index, removed, table } = this.tableRange(cell);
+    checkDimensions(rows, cols);
+    const width = removed.at(-1)!.cell!.col + 1;
+    if (cols === width && removed.length === rows * cols) {
+      this.lastEdit = undefined;
+      return cell;
+    }
+    if (removed.some((b) => (b.cell!.row >= rows || b.cell!.col >= cols) && b.text.length))
+      throw Error('要移除的单元格中还有内容，请先移走文字。');
+    const added = Array.from({ length: rows * cols }, (_, i) => {
+      const r = Math.floor(i / cols),
+        c = i % cols;
+      return (c < width && removed[r * width + c]) || this.cell(cell, table, r, c);
+    });
+    return this.push({
+      index,
+      structural: true,
+      removed,
+      added,
+      before: targetFor(cell),
+      after: targetFor(added.includes(cell) ? cell : added[0]),
+    });
+  }
   // Coordinates refer to the current document. Never replay against another
   // revision, and validate the complete replacement before touching history.
-  replaceRange(first: Block, start: number, last: Block, end: number, text: string, typing = false) {
+  replaceRange(
+    first: Block,
+    start: number,
+    last: Block,
+    end: number,
+    text: string,
+    typing = false,
+    font?: FontPatch,
+  ) {
+    if (font) {
+      this.requireWord();
+      validateFont(font);
+    }
+    first = this.initial.get(first) ?? first;
+    last = this.initial.get(last) ?? last;
     const index = this.indices.get(first.id),
       to = this.indices.get(last.id);
     if (
@@ -417,9 +643,23 @@ export class Manuscript {
     }
     const cut = targetFor(first, start, structural ? first.text.length : end);
     if (cut.guards.length) throw Error('请保留公式、引用和批注等受保护内容。');
+    if (font && !structural && first.text.slice(start, end) === text) {
+      this.formatRange(first, start, last, end, font);
+      return { block: first, offset: end };
+    }
+    const style = insertionStyle(first, start, first !== last || start !== end, font);
+    const suffix = { format: last.format, end };
+    const headFormat = spliceFormat(
+      first.format,
+      start,
+      lines[0].length,
+      style,
+      lines.length === 1 ? suffix : undefined,
+    );
+    const finalLength = lines.at(-1)!.length;
     if (structural) lines[lines.length - 1] += last.text.slice(end);
     const original = this.original(first);
-    const changed = applyCandidate(first, cut, lines[0], original, true);
+    const changed = applyCandidate(first, cut, lines[0], original, true, { format: headFormat });
     const head =
       changed.text === first.text && (!structural || start === first.text.length) ? first : changed;
     if (head !== first) {
@@ -439,7 +679,23 @@ export class Manuscript {
       return { block: head, offset };
     }
     const tail = lines.slice(1).map((line) => makeParagraph('', line));
-    const added = [head, ...tail.map((line) => this.identify(line, first))];
+    const added = [
+      head,
+      ...tail.map((line, i) => {
+        this.identify(line, first);
+        const final = i === tail.length - 1;
+        const format = spliceFormat(
+          first.kind === 'prose' ? paragraphOf(first.format) : undefined,
+          0,
+          final ? finalLength : line.text.length,
+          style,
+          final ? suffix : undefined,
+        );
+        if (format) line.format = format;
+        projectFormat(line);
+        return line;
+      }),
+    ];
     const block = added.at(-1)!;
     const offset = block.text.length - (last.text.length - end);
     this.push({
@@ -458,9 +714,9 @@ export class Manuscript {
   loadInsertions(items: Insertion[], removed: ReadonlySet<number> = new Set()) {
     const result: Block[] = [];
     let i = 0;
-    for (const [index, block] of this.file.blocks.entries()) {
+    for (const [index, block] of this.blocks.entries()) {
       if (removed.has(index)) {
-        const prior = this.file.blocks[index - 1];
+        const prior = this.blocks[index - 1];
         if (!prior || !this.canInsertAfter(prior) || prior.kind !== 'prose' || !removable(block))
           throw Error('无法恢复合并的文字。');
         continue;
@@ -469,10 +725,19 @@ export class Manuscript {
       while (items[i]?.index === result.length) {
         if (!this.canInsertAfter(block) || typeof items[i].text !== 'string')
           throw Error('无法恢复新增内容。');
-        result.push(this.identify(makeParagraph('', items[i++].text), block));
+        const { text, cell } = items[i++];
+        const addition = makeParagraph('', text);
+        if (cell !== undefined) {
+          this.requireWord();
+          addition.cell = checkedCell(cell);
+          addition.kind = 'cell';
+          this.loadedTableIds.add(addition.cell.table);
+        }
+        result.push(this.identify(addition, block));
       }
     }
     if (i !== items.length) throw Error('新增内容的位置无效。');
+    checkTables(result);
     this.blocks.length = 0;
     for (const b of result) this.blocks.push(b);
     this.reindex();
@@ -481,6 +746,7 @@ export class Manuscript {
     const index = this.indices.get(target.block.id);
     if (index == null) throw new Error('找不到原文，请重新选择。');
     const before = this.blocks[index];
+    if (this.initial.get(target.block) === before) target = targetFor(before, target.start, target.end);
     const after = applyCandidate(before, target, text, this.original(before), allowBlank);
     if (before.text === after.text) {
       this.lastEdit = undefined;
@@ -493,9 +759,20 @@ export class Manuscript {
     });
   }
   restore(block: Block) {
+    block = this.initial.get(block) ?? block;
     const index = this.indices.get(block.id);
     if (index == null || this.blocks[index] !== block) throw Error('原文已变化，请重新查看改动。');
     const original = this.original(block);
+    if (!original && block.cell) {
+      const { index: start, removed } = this.tableRange(block);
+      return this.push({
+        index: start,
+        removed,
+        structural: true,
+        before: targetFor(block),
+        after: targetFor(this.blocks[start - 1]),
+      });
+    }
     if (!original)
       return this.push({
         structural: true,
@@ -505,10 +782,21 @@ export class Manuscript {
         after: targetFor(this.blocks[index - 1]),
       });
     if (original.text === block.text) {
+      if (block.format) {
+        const target = targetFor(block);
+        return this.push({
+          index,
+          before: target,
+          after: target,
+          structural: true,
+          formatting: true,
+          appearances: [{ block, before: appearance(block), after: appearance(original) }],
+        });
+      }
       this.lastEdit = undefined;
       return block;
     }
-    return this.push({ index, before: targetFor(block), after: targetFor(original) });
+    return this.push({ index, before: targetFor(block), after: targetFor({ ...original }) });
   }
   private push(change: Change) {
     const previous = this.past.at(-1);
@@ -524,7 +812,10 @@ export class Manuscript {
     const before = reverse ? change.after : change.before;
     const after = reverse ? change.before : change.after;
     let passages: Edit[] | undefined;
-    if (structural) {
+    if (change.appearances) {
+      for (const item of change.appearances)
+        applyAppearance(item.block, reverse ? item.before : item.after);
+    } else if (structural) {
       const added = (reverse ? change.removed : change.added) ?? [];
       const removed = (reverse ? change.added : change.removed) ?? [];
       if (change.cutEnd !== undefined)
@@ -542,7 +833,7 @@ export class Manuscript {
     } else {
       this.blocks[index] = after.block;
     }
-    this.lastEdit = { before, after, structural, passages };
+    this.lastEdit = { before, after, structural, passages, formatting: change.formatting };
     return after.block;
   }
   undo() {
