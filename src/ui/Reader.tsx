@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { Quote, NotebookPen, PencilLine, Sparkles, X, WandSparkles } from 'lucide-react';
 import katex from 'katex';
-import { DirectInput, runStyle, type DirectEditor } from './Direct';
+import { flushSync } from 'react-dom';
+import type { CSSProperties } from 'react';
+import { bindBody, moveCaret, passageAt, textRange, type Editing } from './body';
+import { quotePassage } from '../document/passage';
+import './body.css';
 import { SelectionTools, type QuickAction } from './SelectionTools';
 import { citationMarkers } from '../workspace/citations';
 import { Dialog } from './shared';
@@ -9,12 +13,27 @@ import { InlineEdit, type InlineEditor } from './InlineEdit';
 import 'katex/dist/katex.min.css';
 import {
   displayText,
+  sameTarget,
   targetFor,
   type Block,
   type Guard,
   type RunStyle,
   type Target,
 } from '../document/model';
+
+function runStyle(s?: RunStyle): CSSProperties | undefined {
+  if (!s) return;
+  return {
+    fontWeight: s.bold ? 'bold' : undefined,
+    fontStyle: s.italic ? 'italic' : undefined,
+    fontSynthesis: s.bold || s.italic ? 'weight style' : undefined,
+    textDecoration:
+      [s.underline && 'underline', s.strike && 'line-through'].filter(Boolean).join(' ') || undefined,
+    verticalAlign: s.vertical,
+    fontSize: s.vertical ? '0.78em' : undefined,
+    lineHeight: s.vertical ? 0 : undefined,
+  };
+}
 
 function Formula({ tex }: { tex: string }) {
   try {
@@ -103,6 +122,7 @@ function Parts({ block, active, sources }: { block: Block; active?: Target; sour
         key={start}
         data-start={start}
         data-end={end}
+        contentEditable={guard || marker ? false : undefined}
         data-guard={guard?.type}
         style={runStyle(style)}
         className={(selected ? 'highlight ' : '') + (marker ? 'citation-marker' : '')}
@@ -142,44 +162,11 @@ function Parts({ block, active, sources }: { block: Block; active?: Target; sour
   });
 }
 
-// All offsets are native UTF-16 positions. A field's visible label may cover a
-// single DOCX unit, and rendered math may contain several presentation nodes.
-function offset(node: Node, n: number, box: HTMLElement, end: boolean) {
-  if (node === box)
-    return Number(
-      box.children[n]?.getAttribute('data-start') ?? box.lastElementChild?.getAttribute('data-end') ?? 0,
-    );
-  const part = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-    '[data-start]',
-  );
-  if (!part || !box.contains(part)) return null;
-  const start = Number(part.dataset.start);
-  if (part.dataset.guard) return end ? Number(part.dataset.end) : start;
-  if (node.nodeType === Node.TEXT_NODE) return start + n;
-  return n ? Number(part.dataset.end) : start;
-}
-
-function pickedRange() {
-  const sel = window.getSelection();
-  if (!sel?.rangeCount || sel.isCollapsed) return;
-  const r = sel.getRangeAt(0);
-  const container = (n: Node) =>
-    (n instanceof Element ? n : n.parentElement)?.closest<HTMLElement>('[data-block]');
-  const box = container(r.startContainer);
-  const last = container(r.endContainer);
-  if (!box && !last) return;
-  if (!box || box !== last) return 'multiple';
-  const start = offset(r.startContainer, r.startOffset, box, false);
-  const end = offset(r.endContainer, r.endOffset, box, true);
-  if (start == null || end == null || start >= end) return;
-  return { id: box.dataset.block!, start, end };
-}
-
 type ReaderProps = {
   blocks: Block[];
   editor?: InlineEditor;
-  direct?: DirectEditor;
-  startDirect?: (block: Block, offset: number) => void;
+  editing: Editing;
+  fresh: boolean;
   onQuick: (action: QuickAction) => void;
   onCite: () => void;
   sources: Sources;
@@ -191,40 +178,12 @@ type ReaderProps = {
   onAsk: () => void;
   onNote: () => void;
   onClear: () => void;
-  onMultiple: () => void;
-  onAppend?: () => void;
-  composing: boolean;
+  onCaret: () => void;
 };
 // Native selection handles and Copy depend on the original text node surviving
 // a drag. The CSS Highlight API can mark a subrange without splitting that node.
 const customHighlight =
   typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
-export function textRange(article: HTMLElement, active: Target) {
-  const block = article.querySelector('[data-block="' + CSS.escape(active.block.id) + '"]');
-  if (!block) return;
-  const range = new Range();
-  for (const part of block.querySelectorAll<HTMLElement>('[data-start]')) {
-    const a = Number(part.dataset.start),
-      b = Number(part.dataset.end);
-    if (a <= active.start && active.start < b) {
-      if (part.dataset.guard) range.setStartBefore(part);
-      else range.setStart(part.firstChild!, active.start - a);
-    }
-    if (a < active.end && active.end <= b) {
-      if (part.dataset.guard) range.setEndAfter(part);
-      else range.setEnd(part.firstChild!, active.end - a);
-    }
-  }
-  return range;
-}
-
-function caretAt(el: HTMLElement, x: number, y: number) {
-  const caret = document.caretPositionFromPoint?.(x, y);
-  if (caret) return offset(caret.offsetNode, caret.offset, el, false);
-  const range = document.caretRangeFromPoint?.(x, y);
-  if (range) return offset(range.startContainer, range.startOffset, el, false);
-}
-
 const noop = () => {};
 const Line = memo(function Line({
   block,
@@ -232,12 +191,8 @@ const Line = memo(function Line({
   noted,
   onSelect,
   sources,
-  direct,
-  startDirect,
 }: {
   sources: Sources;
-  direct?: DirectEditor;
-  startDirect?: ReaderProps['startDirect'];
   block: Block;
   active?: Target;
   noted: boolean;
@@ -253,7 +208,7 @@ const Line = memo(function Line({
           : 'p';
   return (
     <Tag
-      className={'line ' + block.kind + (noted ? ' noted' : '') + (direct ? ' typing' : '')}
+      className={'line ' + block.kind + (noted ? ' noted' : '')}
       style={{
         textAlign: block.alignment,
         textIndent: block.firstLineEm ? block.firstLineEm + 'em' : undefined,
@@ -261,15 +216,14 @@ const Line = memo(function Line({
           block.firstLineEm && block.firstLineEm < 0 ? -block.firstLineEm + 'em' : undefined,
       }}
       data-block={block.id}
+      title={block.readonly}
       aria-label={block.kind === 'heading' ? displayText(targetFor(block)) : undefined}
-      onClick={(e) => {
-        if (direct || !window.getSelection()?.isCollapsed || !block.text.trim()) return;
-        if (startDirect)
-          startDirect(block, caretAt(e.currentTarget, e.clientX, e.clientY) ?? block.text.length);
-        else onSelect(targetFor(block));
+      onClick={() => {
+        if (!window.getSelection()?.isCollapsed || !block.text.trim()) return;
+        onSelect(targetFor(block));
       }}
     >
-      {direct ? <DirectInput {...direct} /> : <Parts block={block} active={active} sources={sources} />}
+      {block.text ? <Parts block={block} active={active} sources={sources} /> : <br />}
     </Tag>
   );
 });
@@ -277,8 +231,8 @@ const Line = memo(function Line({
 export function Reader({
   blocks,
   editor,
-  direct,
-  startDirect,
+  editing,
+  fresh,
   onQuick,
   onCite,
   sources,
@@ -290,23 +244,46 @@ export function Reader({
   onAsk,
   onNote,
   onClear,
-  onMultiple,
-  onAppend,
-  composing,
+  onCaret,
 }: ReaderProps) {
   const article = useRef<HTMLElement>(null);
-  const startRef = useRef(startDirect);
+  const body = useRef<HTMLDivElement>(null);
+  const actions = useRef(editing);
+  const [generation, redraw] = useState(0);
+  // IME usually touches just one paragraph. Retire only its DOM nodes so
+  // the rest of a long article (including decoded images) stays mounted.
+  const epochs = useRef(new WeakMap<Block, number>());
+  const [, refresh] = useState(0);
   useLayoutEffect(() => {
-    startRef.current = startDirect;
+    actions.current = editing;
   });
-  const begin = useCallback((block: Block, offset: number) => startRef.current?.(block, offset), []);
+  useLayoutEffect(() => {
+    if (editor) return;
+    return bindBody(
+      body.current!,
+      blocks,
+      () => actions.current,
+      (block) =>
+        flushSync(() => {
+          if (block) {
+            epochs.current.set(block, (epochs.current.get(block) ?? 0) + 1);
+            refresh((n) => n + 1);
+          } else redraw((n) => n + 1);
+        }),
+    );
+  }, [blocks, !!editor]);
+  useLayoutEffect(() => {
+    if (fresh && !editor) {
+      const block = blocks.at(-1)!;
+      moveCaret(body.current!, { block, offset: block.text.length });
+    }
+  }, []);
   const [picked, setPicked] = useState<Target>();
   const partial = !!(
     !editor &&
-    !direct &&
     customHighlight &&
     active &&
-    (active.start !== 0 || active.end !== active.block.text.length)
+    (active.passage || active.start !== 0 || active.end !== active.block.text.length)
   );
   useLayoutEffect(() => {
     if (!partial || !active || !article.current) return;
@@ -315,9 +292,9 @@ export function Reader({
     return () => {
       CSS.highlights.delete('paper-selection');
     };
-  }, [active, partial, sources]);
+  }, [active, partial, sources, generation]);
   useEffect(() => {
-    if (editor || direct) {
+    if (editor) {
       setPicked(undefined);
       return;
     }
@@ -337,15 +314,16 @@ export function Reader({
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (dragging || document.querySelector('dialog[open]')) return;
-        const pick = pickedRange();
-        if (pick === 'multiple') {
-          onMultiple();
+        const root = body.current;
+        if (!root || actions.current.ime.current) return;
+        const pick = passageAt(root, blocks);
+        if (!pick || (pick.first === pick.last && pick.start === pick.end)) {
+          setPicked(undefined);
           return;
         }
-        if (!pick) return setPicked(undefined);
-        const b = blocks.find((p) => p.id === pick.id);
-        if (b && b.text.slice(pick.start, pick.end).trim()) {
-          const t = targetFor(b, pick.start, pick.end);
+        const t =
+          pick.first === pick.last ? targetFor(pick.first, pick.start, pick.end) : quotePassage(pick);
+        if (t.original.trim()) {
           setPicked(t);
           onSelect(t);
         }
@@ -363,19 +341,17 @@ export function Reader({
       document.removeEventListener('pointercancel', up);
       document.removeEventListener('selectionchange', check);
     };
-  }, [blocks, onSelect, onMultiple, editor, !!direct]);
+  }, [blocks, onSelect, !!editor]);
 
   const line = (block: Block) =>
     editor?.target.block === block ? (
       <InlineEdit key={block.id} {...editor} />
     ) : (
       <Line
-        key={block.id}
+        key={block.id + '@' + (epochs.current.get(block) ?? 0)}
         block={block}
-        active={!partial && !direct && active?.block === block ? active : undefined}
+        active={!partial && active?.block === block ? active : undefined}
         sources={sources}
-        direct={direct?.typing.target.block === block ? direct : undefined}
-        startDirect={editor || !startDirect ? undefined : begin}
         onSelect={editor ? noop : onSelect}
         noted={noted.has(block.id)}
       />
@@ -412,47 +388,78 @@ export function Reader({
     }
   }
   return (
-    <article ref={article} className={'paper' + (startDirect ? ' direct-mode' : '')}>
-      {items}
-      <div className="paper-end">
-        {onAppend && !editor && !direct ? (
-          <button onClick={onAppend} className="append-text">
-            <PencilLine />
-            {composing ? '继续写新段落' : '在文末添加段落'}
-          </button>
-        ) : (
-          '◆'
-        )}
+    <article
+      ref={article}
+      className="paper"
+      onClick={(e) => {
+        const root = body.current;
+        if (
+          editor ||
+          !root ||
+          e.target !== e.currentTarget ||
+          e.clientY < root.getBoundingClientRect().bottom ||
+          !getSelection()?.isCollapsed
+        )
+          return;
+        const block = blocks.at(-1)!;
+        onCaret();
+        moveCaret(root, { block, offset: block.text.length });
+      }}
+    >
+      <div
+        ref={body}
+        className="manuscript"
+        role={editor ? undefined : 'textbox'}
+        aria-label="论文正文"
+        aria-multiline="true"
+        onKeyUp={(e) => {
+          if (
+            !editor &&
+            e.target === e.currentTarget &&
+            !e.nativeEvent.isComposing &&
+            /^(Arrow.*|Home|End|PageUp|PageDown|Escape)$/.test(e.key) &&
+            getSelection()?.isCollapsed
+          )
+            onCaret();
+        }}
+        onClick={(event) => {
+          if (event.target instanceof Element && event.target.closest('.line:has(>br:only-child)'))
+            onCaret();
+        }}
+        contentEditable={!editor}
+        suppressContentEditableWarning
+        spellCheck={false}
+      >
+        <div key={generation}>{items}</div>
       </div>
-      {active &&
-        !editor &&
-        !direct &&
-        picked?.block === active.block &&
-        picked.start === active.start &&
-        picked.end === active.end && (
-          <SelectionTools
-            target={active}
-            range={textRange}
-            onEdit={onEdit}
-            onQuick={onQuick}
-            onCite={onCite}
-            close={() => setPicked(undefined)}
-          />
-        )}
-      {active && !editor && !direct && (
+      {active && !editor && sameTarget(picked, active) && (
+        <SelectionTools
+          target={active}
+          range={textRange}
+          onEdit={onEdit}
+          onQuick={onQuick}
+          onCite={onCite}
+          close={() => setPicked(undefined)}
+        />
+      )}
+      {active && !editor && (
         <div className="touch-tools">
-          <button disabled={!!active.block.readonly} onClick={onEdit}>
-            <PencilLine />
-            {hasDraft ? '续写' : '编辑'}
-          </button>
-          <button onClick={onNote}>
-            <NotebookPen />
-            笔记
-          </button>
-          <button aria-label="快速引用" title="快速引用" onClick={onCite}>
-            <Quote />
-            <span>引用</span>
-          </button>
+          {!active.passage && (
+            <>
+              <button disabled={!!active.block.readonly} onClick={onEdit}>
+                <PencilLine />
+                {hasDraft ? '续写' : '编辑'}
+              </button>
+              <button onClick={onNote}>
+                <NotebookPen />
+                笔记
+              </button>
+              <button aria-label="快速引用" title="快速引用" onClick={onCite}>
+                <Quote />
+                <span>引用</span>
+              </button>
+            </>
+          )}
           <button aria-label="选文助手" title="润色或扩写" onClick={() => onQuick('polish')}>
             <WandSparkles />
             {active.block.readonly ? '提问' : '润色'}

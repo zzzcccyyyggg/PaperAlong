@@ -1,3 +1,4 @@
+import { currentPassage } from '../document/passage.ts';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowUp,
@@ -281,7 +282,9 @@ function Conversation({
       <div className="thread" ref={list}>
         {timeline.map(({ entry, turn: { question, answer, mode: m, sources, order } }, i) => {
           const anchor = entry.target;
-          const stale = anchor && !blocks.includes(anchor.block);
+          const stale =
+            anchor &&
+            (anchor.passage ? !currentPassage(blocks, anchor.passage) : !blocks.includes(anchor.block));
           const text = anchor ? displayText(anchor, answer) : answer;
           return (
             <div className="turn" tabIndex={-1} key={order ?? i}>
@@ -351,7 +354,7 @@ function Conversation({
             <div className="empty">
               <MessageCircle />
               <strong>从一个问题开始</strong>
-              <p>直接提问或附上文献。点选段落后，就能在这个对话里继续改稿。</p>
+              <p>直接提问或附上文献。划选文字，就能在这个对话里继续改稿。</p>
             </div>
           )
         )}
@@ -415,17 +418,19 @@ function Conversation({
                 <Check />
                 应用修改
               </button>
-              <button
-                className="outline-btn"
-                disabled={!!notice || busy || proposal === target.original}
-                title="带入专注写作，正文保持原样"
-                onClick={() => {
-                  if (isExample && !active) draft.update({});
-                  onDraft(proposal);
-                }}
-              >
-                带入写作
-              </button>
+              {!target.passage && (
+                <button
+                  className="outline-btn"
+                  disabled={!!notice || busy || proposal === target.original}
+                  title="带入专注写作，正文保持原样"
+                  onClick={() => {
+                    if (isExample && !active) draft.update({});
+                    onDraft(proposal);
+                  }}
+                >
+                  带入写作
+                </button>
+              )}
               <button
                 className="keep-source"
                 disabled={busy}

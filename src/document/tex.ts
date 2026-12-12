@@ -14,6 +14,11 @@ export function escapeTex(text: string) {
   });
 }
 
+// Preserve intentionally empty paragraphs on re-import without interpreting
+// existing blank lines (TeX paragraph separators) as manuscript content.
+const emptyLine = '%<paperalong:empty>';
+const markEmpty = (text: string) => (text.trim() ? text : text + emptyLine);
+
 function closing(text: string, start: number, left: string, right: string) {
   let depth = 1;
   for (let i = start; i < text.length; i++) {
@@ -88,13 +93,14 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
   let active = !hasDocument,
     skipUntil = '';
   const eol = source.match(/\r\n?|\n/)?.[0] ?? '\n';
-  const lines = new Map<string, { offset: number; end: number; original: Block }>();
+  const lines = new Map<string, { offset: number; width: number; end: number }>();
   const blocks: Block[] = [];
   let preambleTitle: Block | undefined;
   for (const line of source.matchAll(/[^\r\n]+/gu)) {
     const raw = line[0],
       trimmed = raw.replace(/^\uFEFF/u, '').trim();
-    if (!trimmed || trimmed.startsWith('%')) continue;
+    const empty = trimmed === emptyLine;
+    if (!trimmed || (!empty && trimmed.startsWith('%'))) continue;
     const end = line.index + raw.length;
     if (skipUntil) {
       if (trimmed.includes(skipUntil)) skipUntil = '';
@@ -117,9 +123,10 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     ) {
       lines.get(preambleTitle.id)!.end = end;
     }
-    const heading = trimmed.match(
-      /^\\(title|chapter|section|subsection|subsubsection)\*?\{(.+)\}\s*(?:%.*)?$/u,
-    );
+    const heading =
+      trimmed.match(
+        /^\\(title|chapter|section|subsection|subsubsection)\*?\{()\}%<paperalong:empty>/u,
+      ) ?? trimmed.match(/^\\(title|chapter|section|subsection|subsubsection)\*?\{(.+)\}\s*(?:%.*)?$/u);
     if (!active && heading?.[1] !== 'title') continue;
     const env = trimmed.match(/^\\begin\{([^}]+)\}/u)?.[1];
     if (env) {
@@ -136,7 +143,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
       )
     )
       continue;
-    const text = heading?.[2] ?? trimmed;
+    const text = heading?.[2] ?? (empty ? '' : trimmed);
     const offset = line.index + raw.indexOf(trimmed) + (heading ? trimmed.indexOf('{') + 1 : 0);
     const kind = heading
       ? heading[1] === 'title'
@@ -148,8 +155,21 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     const b: Block = { id: 'tex-' + offset, kind, text, guards: [], latex: true };
     parseInline(b);
     if (b.readonly && /^(\\\[|\$\$)/u.test(text)) skipUntil = text.startsWith('$$') ? '$$' : '\\]';
+    // An omitted environment, comment or command between visible lines must
+    // never silently disappear when the user deletes a paragraph boundary.
+    const previous = blocks.at(-1);
+    if (
+      previous &&
+      (previous.kind !== 'prose' ||
+        kind !== 'prose' ||
+        source.slice(lines.get(previous.id)!.end, offset).trim())
+    )
+      b.noMergeBefore = true;
     blocks.push(b);
-    lines.set(b.id, { offset, end, original: b });
+    // Heading ranges include the closing brace, so the marker belongs to
+    // the replacement even though it sits outside the command argument.
+    const width = (text.length || emptyLine.length) + (heading ? 1 : 0);
+    lines.set(b.id, { offset, width, end });
     if (!active) {
       b.noInsert = true;
       preambleTitle = b;
@@ -161,31 +181,51 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     format: 'tex',
     blocks,
     export(current) {
-      let cursor = 0;
+      let cursor = 0,
+        boundary = 0,
+        index = 0;
       const parts: string[] = [];
-      let boundary = 0;
-      current.forEach((b, i) => {
-        const line = lines.get(b.id);
-        if (!line) {
-          // Insert at the end of the physical source line, after trailing
-          // comments, or after \maketitle for a title in the preamble.
-          if (cursor > boundary) throw Error('无法在此处写入新段落。');
-          parts.push(source.slice(cursor, boundary), eol, eol, escapeTex(b.text));
-          cursor = boundary;
-          if (current[i + 1] && lines.has(current[i + 1].id)) parts.push(eol);
-          return;
+      for (const original of blocks) {
+        const line = lines.get(original.id)!;
+        const b = current[index];
+        if (b?.id !== original.id) {
+          if (!boundary || original.noMergeBefore || original.readonly || original.guards.length)
+            throw Error('无法安全合并 LaTeX 结构。');
+          // Remove the preceding separator and this line together. In
+          // particular, do not insert a paragraph break into wrapped prose.
+          parts.push(source.slice(cursor, boundary));
+          cursor = boundary = line.end;
+          continue;
         }
+        index++;
         boundary = line.end;
-        if (line.original.text === b.text) return;
-        let end = 0;
-        for (const g of [...b.guards, { start: b.text.length, end: b.text.length }]) {
-          if (special.test(b.text.slice(end, g.start)))
-            throw new Error('新文字包含 LaTeX 特殊符号，请改用普通文字。');
-          end = g.end;
+        if (original.text !== b.text) {
+          let end = 0;
+          for (const g of [...b.guards, { start: b.text.length, end: b.text.length }]) {
+            if (special.test(b.text.slice(end, g.start)))
+              throw new Error('新文字包含 LaTeX 特殊符号，请改用普通文字。');
+            end = g.end;
+          }
+          const value =
+            original.kind === 'prose' ? markEmpty(b.text) : b.text + '}' + (b.text ? '' : emptyLine);
+          parts.push(source.slice(cursor, line.offset), value);
+          cursor = line.offset + line.width;
         }
-        parts.push(source.slice(cursor, line.offset), b.text);
-        cursor = line.offset + line.original.text.length;
-      });
+        // Insert after the complete physical source line, including trailing
+        // comments, or after \maketitle for a title in the preamble.
+        while (current[index] && !lines.has(current[index].id)) {
+          if (cursor > boundary || original.noInsert) throw Error('无法在此处写入新段落。');
+          parts.push(
+            source.slice(cursor, boundary),
+            eol,
+            eol,
+            markEmpty(escapeTex(current[index++].text)),
+          );
+          cursor = boundary;
+          if (current[index] && lines.has(current[index].id)) parts.push(eol);
+        }
+      }
+      if (index !== current.length) throw Error('无法在此处写入新段落。');
       return new TextEncoder().encode(parts.join('') + source.slice(cursor));
     },
   };

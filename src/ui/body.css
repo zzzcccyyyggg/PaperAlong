@@ -1,0 +1,78 @@
+.manuscript {
+  outline: none;
+  caret-color: #00735b;
+  overflow-wrap: anywhere;
+}
+.manuscript .line {
+  min-height: 1lh;
+}
+.manuscript h1:first-child + .prose:last-child:has(> br:only-child)::before {
+  position: absolute;
+  content: '在这里开始写作…';
+  color: #8b9690;
+  pointer-events: none;
+}
+.manuscript:focus .highlight {
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.manuscript [data-guard] {
+  user-select: all;
+}
+.manuscript ::selection {
+  background: #c3e7de;
+  color: inherit;
+}
+.quick-text blockquote,
+.thread .excerpt p {
+  white-space: pre-wrap;
+}
+@media (max-width: 1380px) {
+  .toolbar .switch svg {
+    display: none;
+  }
+  .toolbar .tools {
+    gap: 0;
+  }
+  .toolbar .tools button {
+    padding-inline: 6px;
+  }
+}
+@media (min-width: 851px) and (max-width: 1190px) {
+  .toolbar .switch button {
+    padding-inline: 7px;
+  }
+  .toolbar .tools button {
+    gap: 4px;
+  }
+  .toolbar .tools button.not-mobile:not([aria-label]) svg,
+  .tools i {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .reading:has(.manuscript:focus) .paper {
+    padding-bottom: calc(100px + max(0px, 100dvh - var(--visual-height, 100dvh)));
+  }
+  .paper .touch-tools {
+    bottom: max(8px, calc(100% - var(--visual-height, 100dvh) - var(--visual-top, 0px) + 8px));
+  }
+  .toolbar .switch svg {
+    display: none;
+  }
+}
+@media (max-width: 410px) {
+  .toolbar .switch button {
+    padding-inline: 7px;
+  }
+  .toolbar:has(.draft-hub) .switch button {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 365px) {
+  .toolbar:has(.draft-hub) .tools button {
+    padding-inline: 4px;
+  }
+}

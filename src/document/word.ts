@@ -90,7 +90,35 @@ function picturesIn(pkg: OoxmlPackage): Pictures {
   return pictures;
 }
 
-type WordBlock = Block & { beforeRevisions?: string };
+type WordBlock = Block & { beforeRevisions?: string; merged?: string[] };
+
+// Older workspaces address only non-empty body paragraphs. Keep layout-only
+// spacers out of that index, but retain intentional blanks from the editor.
+// A namespace declaration adds no text, hidden runs or Word formatting.
+const emptyParagraph = 'urn:paperalong:empty';
+function preserveBlank(p: OoxmlNode, blank: boolean) {
+  if (
+    !blank ||
+    p.kind !== 'paragraph' ||
+    p.namespaceBindings.some((n) => n.namespaceUri === emptyParagraph)
+  )
+    return p;
+  let prefix = 'paperalong';
+  while (p.namespaceBindings.some((n) => n.prefix === prefix)) prefix += 'x';
+  return { ...p, namespaceBindings: [...p.namespaceBindings, { prefix, namespaceUri: emptyParagraph }] };
+}
+
+// Only discard whole paragraphs made exclusively of normal runs. Anchors
+// and section breaks can have zero text length, so guards alone do not suffice.
+function removableParagraph(p: OoxmlParagraphNode) {
+  return elements(p).every((n) =>
+    n.kind === 'paragraphProperties'
+      ? !elements(n).some((c) =>
+          ['sectPr', 'numPr', 'pageBreakBefore', 'pPrChange'].includes(c.localName),
+        )
+      : n.kind === 'run' && elements(n).every((c) => c.localName === 't' || c.localName === 'rPr'),
+  );
+}
 
 // The engine counts deletions as characters. Readers want the latest wording.
 // Keep the unaccepted wording for checking that native Word revisions are reversible.
@@ -234,6 +262,8 @@ function readBody(part: OoxmlPart, protectedDoc: boolean, pkg: OoxmlPackage) {
     fields = { depth: 0 };
   const blocks: WordBlock[] = [];
   let table = 0;
+  let previous: WordBlock | undefined;
+  let merged = false;
   function add(p: OoxmlParagraphNode, cell?: Block['cell'], nested = false) {
     const b = project(p, part, comments, fields, pictures, cascade);
     if (protectedDoc || nested) b.readonly = readOnly;
@@ -242,11 +272,36 @@ function readBody(part: OoxmlPart, protectedDoc: boolean, pkg: OoxmlPackage) {
       b.cell = cell;
       b.kind = 'cell';
     }
-    if (cell || b.text.trim() || b.beforeRevisions?.trim()) blocks.push(b);
+    const props = child(p, 'pPr');
+    const mark = props && child(props, 'rPr');
+    const removedBreak = !!mark && attr(child(mark, 'del'), 'author') === 'PaperAlong';
+    if (merged && previous && !b.text && !cell && !nested) {
+      // A tracked join strikes the previous paragraph mark and the entire
+      // following text. Keep the deleted text for round-trip verification.
+      (previous.merged ??= []).push(b.beforeRevisions ?? '');
+      merged = removedBreak;
+      return;
+    }
+    const blank = p.namespaceBindings.some((n) => n.namespaceUri === emptyParagraph);
+    if (!cell && !b.text.trim() && !b.beforeRevisions?.trim() && !blank) {
+      previous = undefined;
+      merged = false;
+      return;
+    }
+    if (previous?.kind !== 'prose' || b.kind !== 'prose' || !removableParagraph(p))
+      b.noMergeBefore = true;
+    blocks.push(b);
+    previous = !cell && !nested && !(props && child(props, 'sectPr')) ? b : undefined;
+    merged = removedBreak;
   }
   for (const item of elements(body)) {
-    if (item.kind === 'paragraph') add(item);
-    else if (item.localName === 'tbl') {
+    if (item.kind === 'paragraph') {
+      add(item);
+      continue;
+    }
+    previous = undefined;
+    merged = false;
+    if (item.localName === 'tbl') {
       table++;
       elements(item)
         .filter((r) => r.localName === 'tr')
@@ -316,15 +371,17 @@ export async function createWord(name: string, paragraphs: string[]): Promise<Do
 // Create fresh body paragraphs instead of cloning a section break, title style,
 // field or comment from the anchor. The generated XML has no user input.
 // Let the editor allocate native revision IDs for both text and paragraph marks.
-function addParagraphs(
+function writeParagraphs(
   pkg: OoxmlPackage,
   current: Block[],
   originals: Map<string, WordBlock>,
+  removed: WordBlock[],
   revision?: { author: string; date: string },
 ) {
   const part = pkg.parts.get(pkg.mainDocumentPart)!;
   const body = child(part.root, 'body')!;
-  const count = current.length - originals.size;
+  const count = current.length - originals.size + removed.length;
+  const deleted = new Set(removed.map((b) => b.id));
   const empty = readOoxmlPart(
     '<w:body xmlns:w="' +
       WML_NAMESPACE_URI +
@@ -337,9 +394,17 @@ function addParagraphs(
   const children: OoxmlNode[] = [];
   const inserts: { mark: string; paragraphId: string; text: string; restoreStyle?: string }[] = [];
   const positions = new Map(current.map((block, i) => [block.id, i]));
+  let blank = false;
   for (const [position, item] of body.children.entries()) {
-    children.push(item);
+    if (deleted.has(item.id)) {
+      // On acceptance Word keeps the last paragraph's mark. Carry the
+      // empty-line indicator forward if the merged text is also empty.
+      if (revision) children.push(preserveBlank(item, blank));
+      continue;
+    }
     const index = positions.get(item.id);
+    blank = index !== undefined && !current[index].text.trim();
+    children.push(preserveBlank(item, blank));
     if (index === undefined) continue;
     // Rejecting a break merges into the paragraph on its right. Preserve
     // custom styles and sections by leaving those original marks alone.
@@ -358,10 +423,11 @@ function addParagraphs(
     let previous = item.id;
     for (let j = index + 1; j < current.length && !originals.has(current[j].id); j++) {
       const node = empty.part.root.children[inserts.length];
-      children.push(node);
+      blank = !current[j].text.trim();
+      children.push(preserveBlank(node, blank));
       const last = !current[j + 1] || originals.has(current[j + 1].id);
       inserts.push({
-        mark: styled && !tailStyle ? node.id : previous,
+        mark: styled && !tailStyle && !deleted.has(body.children[position + 1]?.id) ? node.id : previous,
         paragraphId: node.id,
         text: current[j].text,
         restoreStyle: last ? tailStyle : undefined,
@@ -393,8 +459,14 @@ function addParagraphs(
         !ctx.apply({ op: 'setParagraphMarkRevision', paragraphId: mark, kind: 'ins', revision })
       )
         return;
-      if (!ctx.apply({ op: 'insertText', paragraphId, offset: 0, text, revision })) return;
+      if (text && !ctx.apply({ op: 'insertText', paragraphId, offset: 0, text, revision })) return;
     }
+    if (revision)
+      for (const { id: paragraphId, text } of removed) {
+        if (text && !ctx.apply({ op: 'deleteText', paragraphId, start: 0, end: text.length, revision }))
+          return;
+        if (!ctx.apply({ op: 'proposeParagraphMerge', paragraphId, revision })) return;
+      }
   });
   if (!written.ok) throw Error('无法写入新段落，请检查正文。');
   return store.package;
@@ -427,8 +499,12 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
       const modified = current.filter(
         (b) => originals.has(b.id) && b.text !== originals.get(b.id)!.text,
       );
-      const inserted = current.length > blocks.length;
-      if (!modified.length && !inserted) return bytes;
+      const present = new Set(current.map((b) => b.id));
+      const removed = blocks.filter((b) => !present.has(b.id));
+      if (removed.some((b) => b.noMergeBefore || b.guards.length || b.cell || b.readonly || b.noInsert))
+        throw Error('无法安全合并含特殊结构的 Word 段落。');
+      const structural = removed.length || current.length !== blocks.length;
+      if (!modified.length && !structural) return bytes;
       const store = new TreeDocumentStore(pkg);
       const revision = tracked ? { author: 'PaperAlong', date: new Date().toISOString() } : undefined;
       for (const block of modified) {
@@ -467,7 +543,9 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         }
       }
       const output = writeOoxmlPackage(
-        inserted ? addParagraphs(store.package, current, originals, revision) : store.package,
+        structural || modified.some((b) => !b.text.trim())
+          ? writeParagraphs(store.package, current, originals, removed, revision)
+          : store.package,
       );
       const reopened = openHeadlessDocument(output);
       if (
@@ -484,8 +562,12 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
           throw new Error('文档媒体发生变化，已停止导出。');
       }
       const check = readBody(reopened.view.part(), locked, reopened.view.currentPackage());
+      const deletedText = blocks.flatMap((b) =>
+        !present.has(b.id) && tracked ? [b.text] : (b.merged ?? []),
+      );
       const invalid =
         check.length !== current.length ||
+        JSON.stringify(check.flatMap((b) => b.merged ?? [])) !== JSON.stringify(deletedText) ||
         check.some((b, i) => {
           const after = current[i],
             before = originals.get(after.id);
@@ -499,7 +581,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
             )
           )
             return true;
-          if (!before) return b.beforeRevisions !== (tracked ? '' : undefined);
+          if (!before) return b.beforeRevisions !== (tracked && after.text ? '' : undefined);
           if (after.text === before.text) return b.beforeRevisions !== before.beforeRevisions;
           return tracked ? b.beforeRevisions !== before.text : b.beforeRevisions !== undefined;
         });

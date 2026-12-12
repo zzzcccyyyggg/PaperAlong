@@ -149,6 +149,7 @@ export function withMarker(target: Target, n: number) {
 }
 
 export function citationPreview(target: Target | undefined, n: number) {
+  if (target?.passage) return { reason: '请将引用插入单句或段落末尾。' };
   if (!target) return { reason: '先选中要标注的原文，才能插入引用。' };
   const { text } = target.block;
   const left = text.slice(Math.max(0, target.end - 7), target.end);

@@ -88,6 +88,7 @@ try {
   await click(desktop, '新建论文');
   await desktop.getByLabel('论文标题').fill(name);
   await click(desktop, '开始写作');
+  await click(desktop, '新增段落');
   const draft = '记录街道树冠覆盖率。\n比较夏季两组步行路线。';
   await fillAndWait(desktop, '新段落正文', draft);
   await click(desktop, '收起');
@@ -106,9 +107,9 @@ try {
   await capture(phone, 'phone-add');
   await click(phone, '添加到正文');
   await saved(phone);
-  assert.equal(await phone.locator('.paper .line').count(), 3);
+  assert.equal(await phone.locator('.paper .line').count(), 4);
   await click(phone, '撤销');
-  assert.equal(await phone.locator('.paper .line').count(), 1);
+  assert.equal(await phone.locator('.paper .line').count(), 2);
   await click(phone, '重做');
   const second = phone.locator('.paper .line').last();
   await second.click();
@@ -150,7 +151,7 @@ try {
   await click(desktop, '查看版本 1');
   await click(desktop, '恢复此版本');
   await desktop.locator('.projects').waitFor({ state: 'detached' });
-  assert.equal(await desktop.locator('.paper .line').count(), 1);
+  assert.equal(await desktop.locator('.paper .line').count(), 2);
   await click(desktop, '我的项目');
   await click(desktop, '重命名 ' + name);
   await desktop.getByLabel('项目名称').fill('已回滚项目');
@@ -212,22 +213,24 @@ try {
   assert.match(await desktop.locator('.excerpt p').innerText(), /热舒适度/);
   await click(desktop, '清除正文搜索');
   await saved(desktop);
-  // A live direct edit travels as a draft until the paragraph is confirmed.
-  await click(desktop, '直写');
+  // Body edits go straight into the manuscript. No confirmation or draft
+  // recovery is needed, even when the author splits the current paragraph.
   const editing = desktop.locator('.paper .line').nth(3);
-  const original = await editing.textContent();
+  const typed = '从正文直接输入的论文内容。';
+  const extra = '换行后继续写作。';
   await editing.click();
-  const typed = '从正文直接输入的云端草稿。';
-  await fillAndWait(desktop, '直写正文', typed);
-  await desktop.reload();
-  await click(desktop, '续写');
-  assert.equal(await desktop.getByLabel('修改文字').inputValue(), typed);
-  assert.equal(await editing.textContent(), original);
-  await click(desktop, '应用修改');
+  await editing.evaluate((el) => getSelection().selectAllChildren(el));
+  const synced = desktop.waitForResponse((r) => r.request().method() === 'PUT');
+  await desktop.keyboard.insertText(typed);
+  await desktop.keyboard.press('Enter');
+  await desktop.keyboard.insertText(extra);
+  assert.equal((await synced).status(), 200);
   await saved(desktop);
   await desktop.reload();
-  await editing.getByText(typed, { exact: true }).waitFor();
-  console.log('✓ direct text saved first as a recoverable draft, then as confirmed manuscript text');
+  await editing.filter({ hasText: typed }).waitFor();
+  assert.equal(await editing.textContent(), typed);
+  assert.equal(await desktop.locator('.paper .line').nth(4).textContent(), extra);
+  console.log('✓ body edits and paragraph breaks synced directly to the manuscript');
   const fresh = await desktop.context().newPage();
   const reads = [];
   fresh.on('request', (r) => {

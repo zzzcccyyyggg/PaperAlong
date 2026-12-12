@@ -1,3 +1,4 @@
+import { currentPassage } from '../document/passage.ts';
 import { MAX_SELECTION, sameTarget, targetFor, type Target } from '../document/model.ts';
 import type { Discussion } from './discussions.ts';
 import type { WritingDraft } from './drafts.ts';
@@ -14,7 +15,10 @@ export type ResumeItem = { target: Target; current: boolean } & (
 // or even the same paragraph ID can refer to a different manuscript revision.
 export function resumeItems({ book, drafts, composition, discussions, notes, selection }: Session) {
   const items: ResumeItem[] = [];
-  const live = (target: Target) => book.get(target.block.id) === target.block;
+  const live = (target: Target) =>
+    target.passage
+      ? currentPassage(book.blocks, target.passage)
+      : book.get(target.block.id) === target.block;
   const current = (target: Target) => sameTarget(selection, target);
 
   if (composition?.value) {

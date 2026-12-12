@@ -1,6 +1,7 @@
 import { checkSession } from './identity.ts';
 import { openSession, saveSession, type Session } from './session.ts';
 import type { Target } from '../document/model.ts';
+import { currentPassage } from '../document/passage.ts';
 import type { Site } from '../ui/Site';
 
 export type User = { username: string; displayName?: string; used: number; quota: number };
@@ -34,7 +35,11 @@ export function projectSummary({
   drafts,
   composition,
 }: Session): ProjectSummary {
-  const live = (target: Target) => book.get(target.block.id) === target.block && !target.block.readonly;
+  const live = (target: Target) =>
+    !target.block.readonly &&
+    (target.passage
+      ? currentPassage(book.blocks, target.passage)
+      : book.get(target.block.id) === target.block);
   return {
     format: book.file.format,
     words: book.blocks.reduce((n, b) => n + b.text.replace(/\s/gu, '').length, 0),

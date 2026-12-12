@@ -1,3 +1,4 @@
+import { currentPassage } from '../document/passage.ts';
 import { useState, useSyncExternalStore } from 'react';
 import { History, LocateFixed, RotateCcw, MessagesSquare, Trash2, PencilLine } from 'lucide-react';
 import { displayText, targetFor, type Block, type Manuscript, type Target } from '../document/model';
@@ -49,7 +50,7 @@ function ConversationCard({
       </section>
     );
   const current = book.get(t.block.id);
-  const stale = current !== t.block;
+  const stale = t.passage ? !currentPassage(book.blocks, t.passage) : current !== t.block;
   const state = stale
     ? '原句已变'
     : busy
@@ -120,8 +121,11 @@ export function Records({
     const before = book.original(after);
     return before?.text === after.text ? [] : [{ after, before }];
   });
+  const ids = new Set(book.blocks.map((b) => b.id));
+  const removed = book.file.blocks.filter((b) => !ids.has(b.id));
+  const total = changes.length + removed.length;
   const [which, setWhich] = useState<'chat' | 'changes' | 'writing'>(() =>
-    showDrafts ? 'writing' : records.some((t) => t.pending) || !changes.length ? 'chat' : 'changes',
+    showDrafts ? 'writing' : records.some((t) => t.pending) || !total ? 'chat' : 'changes',
   );
   const chat = which === 'chat';
   const writing = which === 'writing';
@@ -137,7 +141,7 @@ export function Records({
           </button>
         )}
         <button aria-pressed={which === 'changes'} onClick={() => setWhich('changes')}>
-          已改段落 {changes.length}
+          已改段落 {total}
         </button>
       </div>
       {writing ? (
@@ -214,9 +218,19 @@ export function Records({
             <p>讨论过的选文、待确认建议和输入草稿都会留在这里。</p>
           </div>
         )
-      ) : changes.length ? (
+      ) : total ? (
         <>
-          <p className="hint">与打开时的原稿比较。还原某段不会影响其他段落。</p>
+          <p className="hint">
+            {removed.length
+              ? '撤销可以一起恢复本次合并或删除的内容。还原单段只会替换该段的文字。'
+              : '与打开时的原稿比较。还原某段不会影响其他段落。'}
+          </p>
+          {removed.map((block) => (
+            <section className="record-card" key={block.id}>
+              <div className="record-meta">原段已合并或删除</div>
+              <p className="record-summary">{displayText(targetFor(block))}</p>
+            </section>
+          ))}
           {changes.map(({ before, after }, i) => (
             <section className="record-card" key={after.id}>
               <div className="record-meta">

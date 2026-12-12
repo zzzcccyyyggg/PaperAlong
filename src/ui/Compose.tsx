@@ -33,11 +33,16 @@ export function NewPaper({
     setError('');
     try {
       const book = new Manuscript(await createDocument(title, format, text));
+      if (book.blocks.length === 1) {
+        const heading = book.blocks[0];
+        book.replaceRange(heading, heading.text.length, heading, heading.text.length, '\n');
+        book.beginSession();
+      }
       const session: Session = {
         book,
         discussions: new Discussions(),
         notes: [],
-        selection: targetFor(book.blocks.at(-1)!),
+        selection: book.blocks.at(-1)!.text ? targetFor(book.blocks.at(-1)!) : undefined,
       };
       if (!(await prepare())) return;
       if (user && cloud) {

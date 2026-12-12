@@ -125,9 +125,9 @@ export function Welcome({ create, local, sample, error, children }: Props) {
               打磨你的<span>论文</span>
             </h1>
             <p>
-              打开 Word 或 LaTeX 文稿，选中一段和 AI 讨论。
+              打开 Word 或 LaTeX 文稿，直接在正文里写。
               <br />
-              逐句对照修改建议，每一处取舍都由你决定。
+              划选文字和 AI 讨论，逐处决定要不要改。
             </p>
             <div className="welcome-actions">
               <button className="main-btn" onClick={local}>

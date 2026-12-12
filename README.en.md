@@ -20,7 +20,7 @@ npm start
 
 Open [the local workspace](http://127.0.0.1:4173). The server listens on loopback. Set `PORT` to change the port. The example manuscript uses simulated data. The first suggestion is a labeled, predefined example and works without a model.
 
-1. Click a paragraph or select text within it. Choose **编辑** to edit directly or **手写建议** to draft a change and inspect the diff.
+1. Click in the manuscript and type. Select text to replace it or ask AI for help. Use **编辑** or **手写建议** to draft a change and inspect the diff.
 2. In the example, try **逐处选择** to keep only part of the suggestion. **应用修改** applies your choice. Undo and redo work at the manuscript level.
 3. Select **导出副本** to download a copy. For DOCX you can choose a copy with native Word revisions. Private notes are available as a separate text download.
 
@@ -36,15 +36,15 @@ Editing, saving, exporting and local reference matching do not invoke a model. D
 
 ![Selecting text opens a toolbar beside the passage](docs/selection.png)
 
-Choose **直写** and click where you want to type. Moving to another paragraph by clicking or pressing Tab commits the previous edit, as does **完成** or `Ctrl / ⌘ + Enter`. Escape cancels the edit. Each committed paragraph has one undo step. Cloud projects keep a draft until you confirm. Press Enter at the end of an eligible paragraph to add text. Use **加段** for multi-paragraph paste. Eligible paragraphs containing protected objects and paragraphs with an existing draft open in the focus editor.
+Click or tap in **正文** and type. Enter splits the text at the caret. Backspace at the start of a paragraph or Delete at the end joins adjacent prose. Copy, cut, replace, paste plain text or request a rewrite across paragraphs. A paste or an accepted rewrite takes one undo step. Cloud projects autosave edits directly. For local work, download a private workspace before leaving. Workspaces with blank paragraphs or merged source paragraphs require a client with continuous editing support.
 
-Select a phrase in the reading view and choose **问 AI**, **润色** or **扩写**. On mobile use **润色**, or press `Alt + K` on desktop. Choose a conversation in the card and preview the request before sending. **采纳** applies a suggestion. **先改一改** opens it in the focus editor. Asking from inside a direct edit commits your typing first.
+Select a phrase in the reading view and choose **问 AI**, **润色** or **扩写**. On mobile use **润色**, or press `Alt + K` on desktop. Choose a conversation in the card and preview the request before sending. **采纳** applies a suggestion. For a selection within one paragraph, **先改一改** opens the suggestion in the focus editor.
 
 ## Start a paper and sync a project
 
 Choose **导入论文** to open a DOCX, single UTF-8 TeX file or .paperalong workspace. You can also drop a file onto the page. Guests open it locally. Signed-in authors can choose **仅在本机打开** for local editing or **保存到云端** to create a separate synced project, even if a project has the same name. Importing does not call a model. PDFs belong in the reference library.
 
-Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. Use **加段** or the plus icon after selecting a writable paragraph, or add text at the end. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
+Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. With only a title, the cursor starts on an empty body line. Use **打草稿** to draft a batch of paragraphs before inserting them. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
 
 Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
 
@@ -127,7 +127,7 @@ Use **讨论** to discuss a passage and **改写** to request a proposal. Refine
 
 ## Scope
 
-The file limit is 20 MB. Edits stay within one paragraph or source line. [EigenPal Core](https://github.com/eigenpal/docx-editor) handles DOCX parsing, layout and targeted edits. Layout preview is read-only. Existing tracked revisions and complex structures can make individual paragraphs read-only. Export reopens the result to check document text, revision consistency and protected objects.
+The file limit is 20 MB. Structural edits stop at protected fields, table boundaries and complex layout elements. Text moved between paragraphs may inherit the destination formatting. [EigenPal Core](https://github.com/eigenpal/docx-editor) handles DOCX parsing, layout and targeted edits. Layout preview is read-only. Existing tracked revisions and complex structures can make individual paragraphs read-only. Export reopens the result to check document text, revision consistency and protected objects.
 
 LaTeX support covers simple prose, commands, citations and some inline math. Complex environments may appear only in source view. The app does not compile TeX projects. Keep the original, and verify layout, fields, and revisions in your target editor before submission.
 

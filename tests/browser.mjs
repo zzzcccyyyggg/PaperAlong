@@ -30,7 +30,9 @@ const fake = createServer(async (req, res) => {
       ? '这项研究只能说明相关性。'
       : prompt.作者要求 === '再精简'
         ? '树荫与热舒适度相关。'
-        : '这条街道的树荫与热舒适度呈正相关。';
+        : prompt.作者要求 === '保留两段，调整衔接' && prompt.选文?.includes('\n')
+          ? '街道树荫与步行体验。\n问卷结果'
+          : '这条街道的树荫与热舒适度呈正相关。';
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ choices: [{ message: { content } }] }));
 });
@@ -129,6 +131,8 @@ try {
   assert.equal(await desk.evaluate(() => window.getSelection().toString()), '本研究选');
   await button(desk, '编辑').click();
   await desk.getByLabel('修改文字').fill('本次研究选');
+  await desk.keyboard.press('ArrowLeft');
+  assert.equal(await desk.getByLabel('修改文字').inputValue(), '本次研究选');
   await desk.locator('article .inline-edit').waitFor();
   await capture(desk, 'inline');
   await desk.keyboard.press('Control+Enter');
@@ -144,7 +148,7 @@ try {
   await button(desk, '撤销').click();
   assert.equal(await desk.locator('.records .record-card').count(), 1);
   await button(desk, 'AI 助手').click();
-  await desk.locator('article').evaluate((el) => {
+  const selectedAcross = await desk.locator('article').evaluate((el) => {
     const lines = el.querySelectorAll('.line');
     window
       .getSelection()
@@ -154,9 +158,15 @@ try {
         lines[4].firstElementChild.firstChild,
         3,
       );
+    return window.getSelection().toString();
   });
-  await desk.getByText('请在一个段落内划选文字').waitFor();
-  assert.ok(await button(desk, '编辑').isDisabled());
+  assert.match(selectedAcross, /^次研究选取[\s\S]+研究结$/u);
+  await desk.context().grantPermissions(['clipboard-read'], { origin: app.origin });
+  await desk.keyboard.press('Control+c');
+  const copied = await desk.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copied, selectedAcross.replace(/\n+/gu, '\n'));
+  assert.equal(await desk.evaluate(() => getSelection().toString()), selectedAcross);
+  assert.equal(await desk.getByText('请在一个段落内划选文字').count(), 0);
   console.log(
     '✓ desktop: partial acceptance, undo, redo, native layout, tracked export, reopen and range edit',
   );

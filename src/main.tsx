@@ -62,9 +62,10 @@ import {
   type Note,
   type Session,
 } from './workspace/session';
-import { Reader, Original, textRange } from './ui/Reader';
-import { useDirect } from './ui/useDirect';
-import { DirectBar } from './ui/Direct';
+import { Reader, Original } from './ui/Reader';
+import { flushSync } from 'react-dom';
+import { textRange, type Editing } from './ui/body';
+import { currentPassage } from './document/passage';
 import { QuickAssistant, type QuickAction } from './ui/SelectionTools';
 import { SourceLookup } from './ui/SourceLookup';
 import { Library } from './ui/Library';
@@ -422,7 +423,7 @@ function Workspace({
     if (!right || tab !== 'assistant') setHandoff(undefined);
   }, [right, tab]);
   const [resumeFilter, setResumeFilter] = useState<Focus>();
-  const [modal, setModal] = useState<Modal>(fresh && book.blocks.length === 1 ? 'insert' : null);
+  const [modal, setModal] = useState<Modal>(null);
   const [composition, setComposition] = useState(() =>
     session.composition
       ? {
@@ -543,23 +544,24 @@ function Workspace({
     setHandoff(undefined);
     setModal('quick');
   }
-  const direct = useDirect({
-    book,
-    drafts,
-    keep: keepDraft,
-    select,
-    write,
-    changed: () => afterChange(false, false, undefined, true),
-    append: composition
-      ? undefined
-      : (id) => {
-          setInsertAt(id);
-          setModal('insert');
-        },
-    ask: () => quick('ask'),
+  const ime = useRef(false);
+  const locked = inlineEditing;
+  const editing: Editing = {
+    ime,
     tip: setMessage,
-  });
-  const locked = inlineEditing || !!direct.editor;
+    replace(p, value, typing) {
+      if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
+      const caret = book.replaceRange(p.first, p.start, p.last, p.end, value, typing);
+      flushSync(() => afterChange(false, false, undefined, true));
+      return caret;
+    },
+    history(undo) {
+      const changed = undo ? book.undo() : book.redo();
+      if (!changed) return;
+      flushSync(() => afterChange(false, false, undefined, true));
+      return { block: changed, offset: book.lastEdit!.after.end };
+    },
+  };
   const sources = useMemo(
     () => ({
       numbers: new Set(ordered(discussions.library).map(({ entry }) => entry.number)),
@@ -604,11 +606,7 @@ function Workspace({
     return () => clearTimeout(id);
   }, [message]);
   function unsaved() {
-    if (
-      direct.editor &&
-      (direct.editor.typing.composing || direct.editor.typing.value.length > MAX_SELECTION * 2)
-    )
-      return true;
+    if (ime.current) return true;
     if (queue) return queue.unsaved || modal === 'note';
     return (
       book.dirty ||
@@ -662,10 +660,6 @@ function Workspace({
     return () => area.removeEventListener('scroll', update);
   }, [headings, preview]);
 
-  const multiple = useCallback(() => {
-    setSelection(undefined);
-    setMessage('请在一个段落内划选文字');
-  }, []);
   function go(id: string, center: boolean | 'nearest' = false, keepSide = false) {
     setPreview(undefined);
     if (innerWidth <= 1090) setLeft(false);
@@ -712,8 +706,9 @@ function Workspace({
     if (innerWidth <= 1090) setLeft(false);
   }
   function edit(focus = false) {
+    if (selection?.passage) return;
     if (!selection) {
-      setMessage('请先点选一段正文');
+      setMessage('请先划选文字');
       return;
     }
     if (current?.readonly) {
@@ -817,27 +812,40 @@ function Workspace({
     const edit = book.lastEdit;
     if (!edit) return;
     setHandoff(undefined);
-    if (!edit.structural) {
-      discussions.changed(edit, accepted);
-      drafts.changed(edit);
+    for (const change of edit.passages ?? (edit.structural ? [] : [edit])) {
+      discussions.changed(change, accepted && !edit.structural);
+      drafts.changed(change);
       setNotes((list) => {
         const next = list.map((n) => {
-          const moved = translate(n.target, edit);
-          return moved === n.target ? n : { ...n, target: moved };
+          const moved = translate(n.target, change);
+          return moved === n.target ? n : { ...n, id: moved.block.id, target: moved };
         });
         return next.every((n, i) => n === list[i]) ? list : next;
       });
     }
-    setSelection(next ?? edit.after);
+    const target = next ?? edit.after;
+    setSelection(
+      stay || !target.block.text.trim()
+        ? undefined
+        : target.start === target.end
+          ? targetFor(target.block)
+          : target,
+    );
     setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
-    window.getSelection()?.removeAllRanges();
+    if (!stay) window.getSelection()?.removeAllRanges();
     if (!next && !stay) go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
   }
   function apply(text: string, accepted = false) {
     if (!selection) return;
     try {
-      book.apply(selection, text);
+      const p = selection.passage;
+      if (p) {
+        if (!currentPassage(book.blocks, p)) throw Error('原文已变化，请重新选择。');
+        if (selection.block.readonly) throw Error(selection.block.readonly);
+        book.replaceRange(p.first, p.start, p.last, p.end, text);
+        if (accepted) discussions.find(selection)?.update({ proposal: '', problem: '' });
+      } else book.apply(selection, text);
       if (queue && inlineEditing) drafts.remove(selection);
       afterChange(accepted);
       setMessage('修改已应用，可撤销');
@@ -846,8 +854,12 @@ function Workspace({
     }
   }
   const lastWritable = () => book.blocks.findLast((b) => book.canInsertAfter(b));
-  function startInsertion(end = false) {
-    const block = composition ? book.get(composition.id) : end || !current ? lastWritable() : current;
+  function startInsertion() {
+    const block = composition
+      ? book.get(composition.id)
+      : !current
+        ? lastWritable()
+        : (selection?.passage?.last ?? current);
     if (!block || !book.canInsertAfter(block)) {
       setProblem('请选择可编辑的正文段落，在该段后添加新内容。');
       return;
@@ -956,7 +968,7 @@ function Workspace({
         e.target instanceof HTMLInputElement
       )
         return;
-      if (direct.editor) return;
+      if (ime.current) return;
       if (inlineEditing) {
         if (e.key === 'Escape') cancelInline();
         return;
@@ -1170,119 +1182,100 @@ function Workspace({
       </nav>
 
       <section className="canvas">
-        {direct.editor ? (
-          <DirectBar editor={direct.editor} status={status} />
-        ) : (
-          <div className="toolbar" inert={locked}>
-            {!left && (
-              <button
-                title="显示目录"
-                aria-label="显示目录"
-                className="not-mobile"
-                onClick={() => setLeft(true)}
-              >
-                <PanelLeft />
-              </button>
-            )}
-            <div className="switch">
-              <button
-                aria-pressed={!preview && !direct.enabled}
-                onClick={() => {
-                  direct.setEnabled(false);
-                  if (preview) layout();
-                }}
-              >
-                <BookOpen />
-                正文
-              </button>
-              <button
-                aria-pressed={!preview && direct.enabled}
-                title="点正文直接输入，切段时应用"
-                onClick={() => {
-                  if (preview) layout();
-                  direct.setEnabled(true);
-                  select();
-                  setMessage('点正文直接输入，切段时应用修改');
-                }}
-              >
-                <PencilLine />
-                直写
-              </button>
-              <button aria-pressed={!!preview} onClick={() => !preview && layout()}>
-                <FileText />
-                {isWord ? '版式' : '源码'}
-              </button>
-            </div>
-            <div className="tools">
-              {!preview && (
-                <>
-                  <button
-                    className={'add-paragraph' + (composition ? ' pending-text' : '')}
-                    aria-label={composition ? '续写新段落' : '新增段落'}
-                    title={composition ? '继续未完成的新段落' : '在所选段落后添加，未选中时加到文末'}
-                    onClick={() => startInsertion()}
-                  >
-                    <Plus />
-                    <span>{composition ? '续写新段' : '加段'}</span>
-                  </button>
-                  {drafts.items.length > 0 && (
-                    <button
-                      className="draft-hub"
-                      aria-label="查看写作草稿"
-                      onClick={() => {
-                        side('records');
-                        setShowDrafts(true);
-                      }}
-                    >
-                      草稿 {drafts.items.length}
-                    </button>
-                  )}
-                  <button
-                    className="read-settings"
-                    title="阅读设置"
-                    aria-label="阅读设置"
-                    onClick={() => setModal('preferences')}
-                  >
-                    Aa
-                  </button>
-                  <i />
-                  <button className="not-mobile" disabled={!current} onClick={annotate}>
-                    <Highlighter />
-                    笔记
-                  </button>
-                  <button
-                    className="not-mobile"
-                    title="编辑选文 (F2)"
-                    disabled={!current || !!current.readonly}
-                    onClick={() => edit()}
-                  >
-                    <PencilLine />
-                    {writing ? '续写' : '编辑'}
-                  </button>
-                  <button
-                    className="not-mobile"
-                    aria-label="专注写作"
-                    title="专注写作 (Shift+F2)"
-                    disabled={!current || !!current.readonly}
-                    onClick={() => edit(true)}
-                  >
-                    <Maximize2 />
-                  </button>
-                </>
-              )}
-              <button className="mobile-only" onClick={() => side()} aria-label="打开助手">
-                <Sparkles />
-              </button>
-              <button
-                className="not-mobile"
-                aria-label={right ? '收起助手' : '显示助手'}
-                onClick={() => setRight(!right)}
-              >
-                <PanelRight />
-              </button>
-            </div>
+        <div className="toolbar" inert={locked}>
+          {!left && (
+            <button
+              title="显示目录"
+              aria-label="显示目录"
+              className="not-mobile"
+              onClick={() => setLeft(true)}
+            >
+              <PanelLeft />
+            </button>
+          )}
+          <div className="switch">
+            <button aria-pressed={!preview} onClick={() => preview && layout()}>
+              <BookOpen />
+              正文
+            </button>
+            <button aria-pressed={!!preview} onClick={() => !preview && layout()}>
+              <FileText />
+              {isWord ? '版式' : '源码'}
+            </button>
           </div>
-        )}
+          <div className="tools">
+            {!preview && (
+              <>
+                <button
+                  className={'add-paragraph' + (composition ? ' pending-text' : '')}
+                  aria-label={composition ? '续写新段落' : '新增段落'}
+                  title={composition ? '继续未完成的新段落' : '先写草稿，确认后插入正文'}
+                  onClick={() => startInsertion()}
+                >
+                  <Plus />
+                  <span>{composition ? '续写新段' : '打草稿'}</span>
+                </button>
+                {drafts.items.length > 0 && (
+                  <button
+                    className="draft-hub"
+                    aria-label="查看写作草稿"
+                    onClick={() => {
+                      side('records');
+                      setShowDrafts(true);
+                    }}
+                  >
+                    草稿 {drafts.items.length}
+                  </button>
+                )}
+                <button
+                  className="read-settings"
+                  title="阅读设置"
+                  aria-label="阅读设置"
+                  onClick={() => setModal('preferences')}
+                >
+                  Aa
+                </button>
+                <i />
+                <button
+                  className="not-mobile"
+                  disabled={!current || !!selection?.passage}
+                  onClick={annotate}
+                >
+                  <Highlighter />
+                  笔记
+                </button>
+                <button
+                  className="not-mobile"
+                  title="单独编辑选文 (F2)"
+                  disabled={!current || !!current.readonly || !!selection?.passage}
+                  onClick={() => edit()}
+                >
+                  <PencilLine />
+                  {writing ? '续写' : '编辑'}
+                </button>
+                <button
+                  className="not-mobile"
+                  aria-label="专注写作"
+                  title="专注写作 (Shift+F2)"
+                  disabled={!current || !!current.readonly || !!selection?.passage}
+                  onClick={() => edit(true)}
+                >
+                  <Maximize2 />
+                </button>
+              </>
+            )}
+            <button className="mobile-only" onClick={() => side()} aria-label="打开助手">
+              <Sparkles />
+            </button>
+            <button
+              className="not-mobile"
+              aria-label={right ? '收起助手' : '显示助手'}
+              onClick={() => setRight(!right)}
+            >
+              <PanelRight />
+            </button>
+          </div>
+        </div>
         {preview ? (
           <Original data={preview} tex={!isWord} />
         ) : (
@@ -1293,8 +1286,8 @@ function Workspace({
           >
             <Reader
               blocks={book.blocks}
-              direct={direct.editor}
-              startDirect={direct.start}
+              editing={editing}
+              fresh={fresh && version === 0}
               sources={sources}
               onQuick={quick}
               onCite={() => {
@@ -1320,9 +1313,7 @@ function Workspace({
               onNote={annotate}
               onAsk={() => side()}
               onClear={() => select()}
-              onMultiple={multiple}
-              onAppend={lastWritable() ? () => startInsertion(true) : undefined}
-              composing={!!composition}
+              onCaret={() => setSelection(undefined)}
             />
           </div>
         )}
@@ -1332,13 +1323,10 @@ function Workspace({
           <span>
             {preview
               ? '只读预览'
-              : direct.enabled
-                ? direct.editor
-                  ? '正在直写 · ' + direct.editor.typing.value.length + ' 字'
-                  : '点正文直接输入，划选可提问'
-                : selection
-                  ? '已选 ' + displayText(selection).length + ' 字'
-                  : '点选段落或划选文字'}
+              : selection?.passage ||
+                  (selection && selection.original.length !== selection.block.text.length)
+                ? '已选 ' + displayText(selection).length + ' 字'
+                : '点击正文输入，划选文字问 AI'}
           </span>
         </div>
       </section>
@@ -1408,7 +1396,11 @@ function Workspace({
         )}
         {tab === 'notes' && (
           <section className="notes">
-            <button className="outline-btn" disabled={!selection} onClick={annotate}>
+            <button
+              className="outline-btn"
+              disabled={!selection || !!selection.passage}
+              onClick={annotate}
+            >
               <Plus />
               为选文添加笔记
             </button>

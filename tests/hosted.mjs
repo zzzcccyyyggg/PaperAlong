@@ -71,7 +71,9 @@ async function login(mobile) {
   if (!mobile) {
     const chooser = p.waitForEvent('filechooser');
     await click(p, '导入论文');
-    await (await chooser).setFiles({
+    await (
+      await chooser
+    ).setFiles({
       name: '步行观察.tex',
       mimeType: 'text/plain',
       buffer: Buffer.from('街道两侧均设有步道。'),
@@ -154,11 +156,12 @@ try {
   await desk.getByLabel('论文标题').fill(title);
   await click(desk, '开始写作');
   const text = '在同一街道分别记录有树荫和无遮挡路段的步行体验。';
+  await desk.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '论文正文');
   const initial = desk.waitForResponse((r) => r.request().method() === 'PUT');
-  await desk.getByLabel('新段落正文').fill(text);
+  await desk.keyboard.insertText(text);
   assert.equal((await initial).status(), 200);
-  await click(desk, '添加到正文');
   await saved(desk);
+  assert.deepEqual(await desk.locator('.paper .line').allTextContents(), [title, text]);
   phone = await login(true);
   await phone.locator('.project-open').getByText(title, { exact: true }).waitFor();
   await capture(phone, 'hosted-phone');

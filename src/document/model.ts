@@ -28,6 +28,7 @@ export interface Block {
   readonly?: string;
   latex?: boolean;
   noInsert?: boolean;
+  noMergeBefore?: boolean;
   cell?: { table: number; row: number; col: number };
 }
 
@@ -42,6 +43,7 @@ export interface Target extends Span {
   block: Block;
   guards: Guard[];
   original: string;
+  passage?: import('./passage.ts').Passage;
 }
 
 export const tokenPattern = /⟦(\d+)⟧/gu;
@@ -74,10 +76,15 @@ export function displayText(target: Target, text = target.original) {
   return text.replace(tokenPattern, (token, n) => target.guards[Number(n) - 1]?.label ?? token);
 }
 
-export function checkCandidate(target: Target, candidate: string): string | undefined {
+export function checkCandidate(
+  target: Target,
+  candidate: string,
+  allowBlank = false,
+): string | undefined {
   if (target.block.readonly) return target.block.readonly;
-  if (!candidate.trim()) return '请保留正文内容。';
+  if (!allowBlank && !candidate.trim()) return '请保留正文内容。';
   if (candidate.length > MAX_SELECTION * 2) return '建议过长，请分段修改。';
+  if (target.passage) candidate = candidate.replace(/\r?\n/gu, ' ');
   if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '段落包含无法保存的字符。';
   if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate))
     return '请保留段落结构，不要插入换行或制表符。';
@@ -100,9 +107,10 @@ export function applyCandidate(
   target: Target,
   candidate: string,
   original = block,
+  allowBlank = false,
 ): Block {
   if (target.block !== block) throw new Error('这段原文已经变化。请重新选择，以免覆盖最新内容。');
-  const error = checkCandidate(target, candidate);
+  const error = checkCandidate(target, candidate, allowBlank);
   if (error) throw new Error(error);
   const guards = block.guards.filter((g) => g.end <= target.start);
   let text = block.text.slice(0, target.start);
@@ -128,8 +136,22 @@ export function applyCandidate(
   return after;
 }
 
-export type Edit = { before: Target; after: Target; structural?: true };
-type Change = Edit & { index: number; added?: Block[]; removed?: Block[] };
+type Kept = Span & { block: Block; shift: number };
+export type Edit = {
+  before: Target;
+  after: Target;
+  structural?: true;
+  passages?: Edit[];
+  kept?: Kept[];
+};
+type Change = Edit & {
+  index: number;
+  added?: Block[];
+  removed?: Block[];
+  // The end of the cut in the original last paragraph.
+  cutEnd?: number;
+  typedAt?: number;
+};
 export type Insertion = { index: number; text: string };
 
 // New paragraphs are plain text in memory. Only the TeX exporter escapes
@@ -145,19 +167,36 @@ export function paragraphs(text: string) {
 
 function makeParagraph(id: string, text: string): Block {
   const block: Block = { id, text, guards: [], kind: 'prose' };
-  const problem = checkCandidate(targetFor(block), text);
+  const problem = checkCandidate(targetFor(block), text, true);
   if (problem) throw Error(problem);
   return block;
 }
 
 export function sameTarget(a?: Target, b?: Target) {
+  const p = a?.passage,
+    q = b?.passage;
+  if (p || q)
+    return !!(
+      p &&
+      q &&
+      p.first === q.first &&
+      p.last === q.last &&
+      p.start === q.start &&
+      p.end === q.end &&
+      p.blocks.length === q.blocks.length &&
+      p.blocks.every((item, i) => item === q.blocks[i])
+    );
   return !!(a && b && a.block === b.block && a.start === b.start && a.end === b.end);
 }
 
 // Translate only ranges known to be unaffected. A stale suggestion must never
 // follow an identical phrase elsewhere in the paragraph.
-export function translate(target: Target, { before, after, structural }: Edit) {
+export function translate(target: Target, { before, after, structural, kept }: Edit) {
   if (structural || target.block !== before.block) return target;
+  if (kept) {
+    const part = kept.find((p) => p.start <= target.start && target.end <= p.end);
+    return part ? targetFor(part.block, target.start + part.shift, target.end + part.shift) : target;
+  }
   if (target.end <= before.start) return targetFor(after.block, target.start, target.end);
   if (target.start >= before.end) {
     const offset = after.end - before.end;
@@ -166,8 +205,67 @@ export function translate(target: Target, { before, after, structural }: Edit) {
   return target;
 }
 
-// Every edit is one undo step. Track the edited range in both versions so the
-// caret, conversations and undo history refer to the same passage.
+// Only the prefix and suffix of a multi-paragraph edit survive. Each source
+// is mapped once, directly to the final destination, even for a split or join.
+function reflow(from: Block[], to: Block[], start: number, end: number, caret: number): Edit[] {
+  const result: Edit[] = [];
+  const after = targetFor(to[0]);
+  for (const [i, block] of from.entries()) {
+    if (i === 0 && block === to[0]) continue;
+    const kept: Kept[] = [];
+    if (i === 0) kept.push({ block: to[0], start: 0, end: start, shift: 0 });
+    if (i === from.length - 1)
+      kept.push({ block: to.at(-1)!, start: end, end: block.text.length, shift: caret - end });
+    result.push({ before: targetFor(block), after, kept });
+  }
+  return result;
+}
+
+function removable(block: Block) {
+  return (
+    block.kind === 'prose' &&
+    !block.noMergeBefore &&
+    !block.readonly &&
+    !block.cell &&
+    !block.noInsert &&
+    !block.guards.length
+  );
+}
+
+export function validOffset(block: Block, pos: number) {
+  return (
+    Number.isSafeInteger(pos) &&
+    pos >= 0 &&
+    pos <= block.text.length &&
+    !(pos > 0 && /[\ud800-\udbff]/u.test(block.text[pos - 1]))
+  );
+}
+
+// Collapse a run of keystrokes without collapsing the per-key notifications
+// that keep notes and discussions attached to exactly the surviving text.
+function combine(previous: Change, next: Change): Change | undefined {
+  if (
+    previous.typedAt === undefined ||
+    next.typedAt === undefined ||
+    next.typedAt - previous.typedAt > 1000 ||
+    previous.after.block !== next.before.block
+  )
+    return;
+  const { before, after } = previous;
+  const a = next.before,
+    b = next.after;
+  if (before.start === before.end && a.start === a.end && a.start === after.end) {
+    return { ...next, before, after: targetFor(b.block, after.start, b.end) };
+  }
+  if (
+    after.start === after.end &&
+    b.start === b.end &&
+    (a.end === after.start || a.start === after.start)
+  ) {
+    return { ...next, before: targetFor(before.block, a.start, before.end + a.end - after.start) };
+  }
+}
+
 export class Manuscript {
   readonly file: DocumentFile;
   readonly blocks: Block[];
@@ -213,6 +311,8 @@ export class Manuscript {
   }
   markSaved() {
     this.saved = this.blocks.slice();
+    const latest = this.past.at(-1);
+    if (latest) latest.typedAt = undefined;
   }
   get(id: string) {
     while (this.detached.has(id)) id = this.detached.get(id)!;
@@ -240,12 +340,82 @@ export class Manuscript {
       after: targetFor(added[0]),
     });
   }
+  // Coordinates refer to the current document. Never replay against another
+  // revision, and validate the complete replacement before touching history.
+  replaceRange(first: Block, start: number, last: Block, end: number, text: string, typing = false) {
+    const index = this.indices.get(first.id),
+      to = this.indices.get(last.id);
+    if (
+      index === undefined ||
+      to === undefined ||
+      index > to ||
+      this.blocks[index] !== first ||
+      this.blocks[to] !== last ||
+      !validOffset(first, start) ||
+      !validOffset(last, end) ||
+      (first === last && start > end)
+    )
+      throw Error('原文或光标位置已变化，请重新选择。');
+    if (first.readonly) throw Error(first.readonly);
+    if (text.length > 32000) throw Error('一次最多可添加 32000 字。');
+    const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u);
+    const structural = index !== to || lines.length > 1;
+    if (structural && !this.canInsertAfter(first)) throw Error('表格或受保护内容中不能拆分或合并段落。');
+    for (let i = index + 1; i <= to; i++) {
+      const block = this.blocks[i];
+      if (!removable(block) || (first.kind !== 'prose' && this.original(block)))
+        throw Error('选区跨过标题、表格或受保护内容，请保留原有结构。');
+    }
+    const cut = targetFor(first, start, structural ? first.text.length : end);
+    if (cut.guards.length) throw Error('请保留公式、引用和批注等受保护内容。');
+    if (structural) lines[lines.length - 1] += last.text.slice(end);
+    const original = this.original(first);
+    const changed = applyCandidate(first, cut, lines[0], original, true);
+    const head =
+      changed.text === first.text && (!structural || start === first.text.length) ? first : changed;
+    if (head !== first) {
+      const issue = checkCandidate(targetFor(original ?? first), targetFor(head).original, true);
+      if (issue) throw Error(issue);
+    }
+    if (!structural) {
+      const offset = start + text.length;
+      if (head === first) this.lastEdit = undefined;
+      else
+        this.push({
+          index,
+          before: cut,
+          after: targetFor(head, start, offset),
+          typedAt: typing && (start === end || !text) ? Date.now() : undefined,
+        });
+      return { block: head, offset };
+    }
+    const tail = lines.slice(1).map((line) => makeParagraph('', line));
+    const added = [head, ...tail.map((line) => this.identify(line))];
+    const block = added.at(-1)!;
+    const offset = block.text.length - (last.text.length - end);
+    this.push({
+      index,
+      structural: true,
+      added,
+      removed: this.blocks.slice(index, to + 1),
+      cutEnd: end,
+      before: targetFor(first, start, start),
+      after: targetFor(block, offset, offset),
+    });
+    return { block, offset };
+  }
   // The private file stores final indices in document order. Rebuild the
   // structure once before replaying edits or resolving any text anchors.
-  loadInsertions(items: Insertion[]) {
+  loadInsertions(items: Insertion[], removed: ReadonlySet<number> = new Set()) {
     const result: Block[] = [];
     let i = 0;
-    for (const block of this.file.blocks) {
+    for (const [index, block] of this.file.blocks.entries()) {
+      if (removed.has(index)) {
+        const prior = this.file.blocks[index - 1];
+        if (!prior || !this.canInsertAfter(prior) || prior.kind !== 'prose' || !removable(block))
+          throw Error('无法恢复合并的段落。');
+        continue;
+      }
       result.push(block);
       while (items[i]?.index === result.length) {
         if (!this.canInsertAfter(block) || typeof items[i].text !== 'string')
@@ -258,11 +428,11 @@ export class Manuscript {
     for (const b of result) this.blocks.push(b);
     this.reindex();
   }
-  apply(target: Target, text: string) {
+  apply(target: Target, text: string, allowBlank = false) {
     const index = this.indices.get(target.block.id);
     if (index == null) throw new Error('找不到原文，请重新选择。');
     const before = this.blocks[index];
-    const after = applyCandidate(before, target, text, this.original(before));
+    const after = applyCandidate(before, target, text, this.original(before), allowBlank);
     if (before.text === after.text) {
       this.lastEdit = undefined;
       return before;
@@ -292,7 +462,10 @@ export class Manuscript {
     return this.push({ index, before: targetFor(block), after: targetFor(original) });
   }
   private push(change: Change) {
-    this.past.push(change);
+    const previous = this.past.at(-1);
+    const combined = previous && !this.future.length && combine(previous, change);
+    if (combined) this.past[this.past.length - 1] = combined;
+    else this.past.push(change);
     if (this.past.length > 100) this.past.shift();
     this.future = [];
     return this.perform(change);
@@ -301,9 +474,18 @@ export class Manuscript {
     const { index, structural } = change;
     const before = reverse ? change.after : change.before;
     const after = reverse ? change.before : change.after;
+    let passages: Edit[] | undefined;
     if (structural) {
       const added = (reverse ? change.removed : change.added) ?? [];
       const removed = (reverse ? change.added : change.removed) ?? [];
+      if (change.cutEnd !== undefined)
+        passages = reflow(
+          removed,
+          added,
+          change.before.start,
+          reverse ? change.after.end : change.cutEnd,
+          reverse ? change.cutEnd : change.after.end,
+        );
       this.blocks.splice(index, removed.length, ...added);
       for (const b of removed) this.detached.set(b.id, after.block.id);
       for (const b of added) this.detached.delete(b.id);
@@ -311,7 +493,7 @@ export class Manuscript {
     } else {
       this.blocks[index] = after.block;
     }
-    this.lastEdit = { before, after, structural };
+    this.lastEdit = { before, after, structural, passages };
     return after.block;
   }
   undo() {
@@ -323,6 +505,7 @@ export class Manuscript {
   redo() {
     const change = this.future.pop();
     if (!change) return;
+    change.typedAt = undefined;
     this.past.push(change);
     return this.perform(change);
   }

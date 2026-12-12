@@ -397,7 +397,7 @@ select:focus-visible {
     0 6px 20px #32453205;
   border-radius: 5px;
   background: var(--paper);
-  font: var(--size)/var(--leading) var(--serif);
+  font: var(--size) / var(--leading) var(--serif);
   color: #262e2b;
   overflow-wrap: anywhere;
 }
@@ -476,12 +476,6 @@ select:focus-visible {
 }
 .paper .katex {
   font-size: 1.04em;
-}
-.paper-end {
-  color: #bec9c0;
-  text-align: center;
-  margin-top: 4em;
-  font-size: 11px;
 }
 .table-scroll {
   overflow: auto;

@@ -115,14 +115,18 @@ export function SelectionTools({
           <button onClick={() => onQuick('polish')}>润色</button>
           <button onClick={() => onQuick('expand')}>扩写</button>
           <i />
-          <button onClick={onEdit} aria-label="编辑选句">
-            <PencilLine />
-            改字
-          </button>
-          <button onClick={onCite} aria-label="快速引用">
-            <Quote />
-            引用
-          </button>
+          {!target.passage && (
+            <>
+              <button onClick={onEdit} aria-label="编辑选句">
+                <PencilLine />
+                改字
+              </button>
+              <button onClick={onCite} aria-label="快速引用">
+                <Quote />
+                引用
+              </button>
+            </>
+          )}
         </>
       )}
       <button aria-label="隐藏选文工具" onClick={close}>
@@ -262,12 +266,14 @@ export function QuickAssistant({
                 >
                   保留原句
                 </button>
-                <button
-                  disabled={busy || !!issue || proposal === target.original}
-                  onClick={() => write(proposal)}
-                >
-                  先改一改
-                </button>
+                {!target.passage && (
+                  <button
+                    disabled={busy || !!issue || proposal === target.original}
+                    onClick={() => write(proposal)}
+                  >
+                    先改一改
+                  </button>
+                )}
                 <button
                   className="main-btn"
                   disabled={busy || !!issue || proposal === target.original}
@@ -330,7 +336,7 @@ export function QuickAssistant({
             aria-label="选文要求"
             maxLength={1500}
             value={input}
-            placeholder={mode === 'discuss' ? '针对这句话提问…' : '想怎么改这句话？'}
+            placeholder={mode === 'discuss' ? '针对选文提问…' : '想怎么改这段文字？'}
             onChange={(e) => draft.update({ input: e.target.value })}
             onKeyDown={(e) => {
               if (

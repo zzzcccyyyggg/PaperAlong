@@ -142,15 +142,6 @@ dialog:has(.projects) {
 .cloud-trigger small {
   display: none;
 }
-.append-text {
-  font:
-    13px/1.4 system-ui,
-    sans-serif;
-  color: var(--green);
-  border: 1px dashed #a8bfb4;
-  border-radius: 20px;
-  padding: 9px 18px;
-}
 @media (min-width: 851px) and (max-width: 1250px) {
   .top {
     gap: 14px;
