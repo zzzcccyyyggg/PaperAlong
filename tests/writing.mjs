@@ -89,8 +89,10 @@ export async function checkWriting({ load, button, download, capture, requests }
   await tap('下一处');
   const second = await area.inputValue();
   assert.notEqual(second, text);
-  await area.fill('另一段，未写完。\n');
+  await area.fill('\n');
   assert.ok(await button(p, '应用修改').isDisabled());
+  await area.fill('另一段，未写完。\n');
+  assert.ok(await button(p, '应用修改').isEnabled());
   await tap('上一处');
   assert.equal(await area.inputValue(), text);
   assert.deepEqual(await area.evaluate((el) => [el.selectionStart, el.selectionEnd]), [7, 10]);
