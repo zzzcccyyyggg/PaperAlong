@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.1.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.2.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -38,6 +38,16 @@ Use the outline to jump to a heading, adjust text size with **Aa**, then tap a p
 
 On a phone use a browser that can open local HTML files or host the app behind a private, authenticated HTTPS proxy. The loopback address on your laptop is local to that laptop. Set the proxy's upstream Host to `127.0.0.1:4173`. The included server has no user accounts or billing controls.
 
+## Continue an edit
+
+- Select prose and press `F2` to edit it in context. Apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`. Table cells use a larger edit dialog.
+- In **记录**, choose **对话** to resume a conversation, including an unsent draft or pending suggestion. Replies stay with the passage that started the request. If the original wording has changed, older suggestions are available for reference only.
+- Choose **已改段落** to compare individual paragraphs to the original. Restoring one paragraph is undoable. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.
+
+![Compare changes with the original document](docs/changes.png)
+
+To continue on another device, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates and drafts. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+
 ## Optional model
 
 Copy `.env.example` to `.env`, fill in the full URL for a Chat Completions endpoint, model identifier and optional API key, then restart. Remote endpoints require HTTPS. Loopback services may use HTTP.
@@ -50,9 +60,9 @@ PAPERALONG_API_KEY=
 
 Use **讨论** to discuss a passage and **改写** to request a proposal. Refine the proposal in a follow-up, edit it manually, or pick individual changes. Only explicit confirmation updates the manuscript.
 
-- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns to the configured service. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
+- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
 - Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
-- Download your edits and notes before refreshing, switching files or closing the page. Only font size and line spacing are stored locally. Changing the selection starts a new conversation. Manuscript downloads exclude the session's private notes and AI discussion. Original comments, revisions and metadata may still be present.
+- Save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored automatically. Each passage has its own conversation. Manuscript downloads exclude the session's private notes and AI discussion. Original comments, revisions and metadata may still be present.
 
 ## Scope
 

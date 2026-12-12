@@ -35,7 +35,8 @@ export const MAX_FILE = 20 * 1024 * 1024;
 export const MAX_SELECTION = 6000;
 
 export function openable(name: string, size: number) {
-  if (!/\.(docx|tex)$/i.test(name)) throw new Error('请选择 .docx 或 UTF-8 编码的 .tex 文件。');
+  if (!/\.(docx|tex)$/i.test(name))
+    throw new Error('请选择 .docx、UTF-8 编码的 .tex 或 .paperalong 工作稿。');
   if (size === 0 || size > MAX_FILE) throw new Error('文件为空或超过 20 MB，请检查后再打开。');
 }
 
@@ -102,8 +103,27 @@ export function applyCandidate(block: Block, target: Target, candidate: string):
   return { ...block, text, guards };
 }
 
-// Every edit is one undo step, regardless of how many runs the format engine touches.
-type Change = { index: number; before: Block; after: Block };
+export type Edit = { before: Target; after: Target };
+type Change = Edit & { index: number };
+
+export function sameTarget(a?: Target, b?: Target) {
+  return !!(a && b && a.block === b.block && a.start === b.start && a.end === b.end);
+}
+
+// Translate only ranges known to be unaffected. A stale suggestion must never
+// follow an identical phrase elsewhere in the paragraph.
+export function translate(target: Target, { before, after }: Edit) {
+  if (target.block !== before.block) return target;
+  if (target.end <= before.start) return targetFor(after.block, target.start, target.end);
+  if (target.start >= before.end) {
+    const offset = after.end - before.end;
+    return targetFor(after.block, target.start + offset, target.end + offset);
+  }
+  return target;
+}
+
+// Every edit is one undo step. Track the edited range in both versions so the
+// caret, conversations and undo history refer to the same passage.
 export class Manuscript {
   readonly file: DocumentFile;
   readonly blocks: Block[];
@@ -111,6 +131,7 @@ export class Manuscript {
   private past: Change[] = [];
   private future: Change[] = [];
   private saved: Block[];
+  lastEdit?: Edit;
 
   constructor(file: DocumentFile) {
     this.file = file;
@@ -119,13 +140,19 @@ export class Manuscript {
     this.blocks.forEach((b, index) => this.indices.set(b.id, index));
   }
   get dirty() {
-    return this.blocks.some((b, i) => b !== this.saved[i]);
+    return this.blocks.some((b, i) => b.text !== this.saved[i].text);
   }
   get canUndo() {
     return this.past.length > 0;
   }
   get canRedo() {
     return this.future.length > 0;
+  }
+  beginSession() {
+    this.past = [];
+    this.future = [];
+    this.lastEdit = undefined;
+    this.markSaved();
   }
   markSaved() {
     this.saved = this.blocks.slice();
@@ -138,23 +165,47 @@ export class Manuscript {
     if (index == null) throw new Error('找不到原文，请重新选择。');
     const before = this.blocks[index];
     const after = applyCandidate(before, target, text);
-    if (before.text === after.text) return before;
-    this.past.push({ index, before, after });
+    if (before.text === after.text) {
+      this.lastEdit = undefined;
+      return before;
+    }
+    return this.record(
+      index,
+      target,
+      targetFor(after, target.start, target.end + after.text.length - before.text.length),
+    );
+  }
+  restore(block: Block) {
+    const index = this.indices.get(block.id);
+    if (index == null || this.blocks[index] !== block) throw Error('本段已变化，请重新查看改动。');
+    const original = this.file.blocks[index];
+    if (original.text === block.text) {
+      this.lastEdit = undefined;
+      return block;
+    }
+    return this.record(index, targetFor(block), targetFor(original));
+  }
+  private record(index: number, before: Target, after: Target) {
+    const change = { index, before, after };
+    this.past.push(change);
     if (this.past.length > 100) this.past.shift();
     this.future = [];
-    return (this.blocks[index] = after);
+    this.lastEdit = change;
+    return (this.blocks[index] = after.block);
   }
   undo() {
     const change = this.past.pop();
     if (!change) return;
     this.future.push(change);
-    return (this.blocks[change.index] = change.before);
+    this.lastEdit = { before: change.after, after: change.before };
+    return (this.blocks[change.index] = change.before.block);
   }
   redo() {
     const change = this.future.pop();
     if (!change) return;
     this.past.push(change);
-    return (this.blocks[change.index] = change.after);
+    this.lastEdit = change;
+    return (this.blocks[change.index] = change.after.block);
   }
   export(tracked = false) {
     return this.file.export(this.blocks, tracked);

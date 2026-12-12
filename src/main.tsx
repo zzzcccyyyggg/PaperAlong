@@ -1,5 +1,13 @@
 import { createRoot } from 'react-dom/client';
-import { useCallback, useEffect, useRef, useState, useMemo, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useMemo,
+  type CSSProperties,
+} from 'react';
 import {
   ArrowDownToLine,
   BookOpen,
@@ -10,6 +18,7 @@ import {
   FileText,
   FolderOpen,
   Highlighter,
+  History,
   List,
   LockKeyhole,
   Menu,
@@ -28,15 +37,32 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { Manuscript, displayText, targetFor, openable, type Block, type Target } from './document/model';
-import { readTex } from './document/tex';
+import {
+  displayText,
+  targetFor,
+  sameTarget,
+  translate,
+  type Block,
+  type Target,
+} from './document/model';
+import {
+  openSession,
+  saveSession,
+  checkFile,
+  isPackage,
+  type Note,
+  type Session,
+} from './workspace/session';
 import { Reader, Original } from './ui/Reader';
 import { Assistant, EditDialog } from './ui/Assistant';
 import { Dialog, download } from './ui/shared';
+import { readingPlace, restorePlace } from './ui/readingPlace';
+import { Records } from './ui/Records';
 import './style.css';
 
+type Panel = 'assistant' | 'notes' | 'records';
 type Modal = 'edit' | 'export' | 'settings' | 'preferences' | 'note' | null;
-type Note = { id: string; quote: string; body: string; target: Target };
+
 const sampleName = '城市绿荫与夏季步行舒适度.docx';
 const isMobile = () => matchMedia('(max-width: 850px)').matches;
 const errorText = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请重试。');
@@ -51,14 +77,14 @@ function readPreference(key: string, fallback: number, min: number, max: number)
 }
 
 function App() {
-  const [doc, setDoc] = useState<{ book: Manuscript; demo: boolean; key: number }>();
+  const [doc, setDoc] = useState<{ session: Session; restored: boolean; demo: boolean; key: number }>();
   const [loading, setLoading] = useState('');
   const [error, showError] = useState('');
   const [model, setModel] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const serial = useRef(0);
   const pending = useRef<() => boolean>(() => false);
-  const discarded = useCallback(() => Boolean(doc?.book.dirty || pending.current()), [doc]);
+  const discarded = useCallback(() => Boolean(doc?.session.book.dirty || pending.current()), [doc]);
   useEffect(() => {
     function warn(e: BeforeUnloadEvent) {
       if (discarded()) {
@@ -70,12 +96,12 @@ function App() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [discarded]);
   async function load(file?: File) {
-    if (discarded() && !confirm('当前文稿有未导出的修改、笔记或草稿。仍要切换吗？')) return;
+    if (discarded() && !confirm('当前文稿有未导出的修改、笔记或讨论。仍要切换吗？')) return;
     const key = ++serial.current;
     setLoading(file ? '正在打开论文…' : '正在打开示例稿…');
     showError('');
     try {
-      if (file) openable(file.name, file.size);
+      if (file) checkFile(file.name, file.size);
       const name = file?.name ?? sampleName;
       const data = file
         ? await file.arrayBuffer()
@@ -83,11 +109,10 @@ function App() {
             if (!r.ok) throw Error('示例稿读取失败，请打开本地文稿。');
             return r.arrayBuffer();
           });
-      const parser = /\.tex$/i.test(name) ? readTex : (await import('./document/word')).readWord;
-      const book = new Manuscript(parser(name, new Uint8Array(data)));
+      const session = await openSession(name, new Uint8Array(data));
       if (key === serial.current) {
         pending.current = () => false;
-        setDoc({ book, demo: !file, key });
+        setDoc({ session, restored: isPackage(name), demo: !file, key });
       }
     } catch (e) {
       if (key === serial.current) showError(errorText(e));
@@ -121,7 +146,7 @@ function App() {
         ref={fileInput}
         id="open-file"
         hidden
-        accept=".tex,.docx"
+        accept=".tex,.docx,.paperalong"
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
@@ -131,7 +156,8 @@ function App() {
       {doc ? (
         <Workspace
           key={doc.key}
-          book={doc.book}
+          session={doc.session}
+          restored={doc.restored}
           demo={doc.demo}
           model={model}
           open={() => fileInput.current?.click()}
@@ -165,30 +191,33 @@ function App() {
 }
 
 function Workspace({
-  book,
+  session,
+  restored,
   demo,
   model,
   open,
   sample,
   pending,
 }: {
-  book: Manuscript;
+  session: Session;
+  restored: boolean;
   demo: boolean;
   model: string;
   open: () => void;
   sample: () => void;
   pending: { current: () => boolean };
 }) {
+  const { book, discussions } = session;
   const [selection, setSelection] = useState<Target | undefined>(() =>
-    demo ? targetFor(book.blocks[4]) : undefined,
+    demo ? targetFor(book.blocks[4]) : session.selection,
   );
   const [version, refresh] = useState(0);
   const [left, setLeft] = useState(() => innerWidth > 1090);
   const [right, setRight] = useState(() => !isMobile());
-  const [tab, setTab] = useState<'assistant' | 'notes'>('assistant');
+  const [tab, setTab] = useState<Panel>('assistant');
   const [modal, setModal] = useState<Modal>(null);
   const [note, setNote] = useState('');
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<Note[]>(session.notes);
   const [preview, setPreview] = useState<Uint8Array>();
   const [size, setSize] = useState(() => readPreference('size', 17, 14, 26));
   const [spacing, setSpacing] = useState(() => readPreference('spacing', 1.95, 1.4, 2.5));
@@ -203,14 +232,26 @@ function Workspace({
   const [saving, setSaving] = useState(false);
   const [outline, setOutline] = useState('');
   const [problem, setProblem] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(restored ? '已恢复工作稿和阅读位置' : '');
   const scroll = useRef<HTMLDivElement>(null);
-  const readingTop = useRef(0);
-  const assistantPending = useRef(false);
+  const place = useRef(session.place);
+  const snapshot = useRef({
+    notes: session.notes,
+    revision: discussions.revision(),
+    hadRecords: discussions.records.length > 0,
+  });
+  useLayoutEffect(() => {
+    if (!preview && scroll.current) restorePlace(scroll.current, place.current);
+  }, [preview, size, spacing]);
+  function remember() {
+    if (scroll.current) place.current = readingPlace(scroll.current);
+  }
+  useEffect(() => () => discussions.dispose(), [discussions]);
   const isWord = book.file.format === 'docx';
   const name = book.file.name;
   const title = name.replace(/\.[^.]+$/, '');
   const current = selection?.block;
+  const inlineEditing = modal === 'edit' && !!selection && !current?.cell;
   const sampleProposal =
     demo && !version && current === book.blocks[4] && selection?.original === current?.text;
   const headings = useMemo(
@@ -244,11 +285,15 @@ function Workspace({
   }, [message]);
   useEffect(() => {
     pending.current = () =>
-      notes.length > 0 || modal === 'note' || modal === 'edit' || assistantPending.current;
+      modal === 'note' ||
+      modal === 'edit' ||
+      (notes !== snapshot.current.notes && (notes.length > 0 || snapshot.current.notes.length > 0)) ||
+      (discussions.revision() !== snapshot.current.revision &&
+        (discussions.records.length > 0 || snapshot.current.hadRecords));
     return () => {
       pending.current = () => false;
     };
-  }, [pending, notes, modal]);
+  }, [pending, notes, modal, discussions]);
   useEffect(() => {
     const area = scroll.current;
     if (!area || preview) return;
@@ -267,34 +312,32 @@ function Workspace({
     return () => area.removeEventListener('scroll', update);
   }, [headings, preview]);
 
-  const select = useCallback(
-    (value?: Target) => {
-      if (
-        value &&
-        value.block === selection?.block &&
-        value.start === selection.start &&
-        value.end === selection.end
-      )
-        return;
-      if (assistantPending.current && !confirm('切换选文将放弃当前未应用的建议或输入，继续吗？')) return;
-      setSelection(value);
-      if (!value) window.getSelection()?.removeAllRanges();
-    },
-    [selection],
-  );
+  const select = useCallback((value?: Target) => {
+    setSelection((previous) => (sameTarget(previous, value) ? previous : value));
+    if (!value) window.getSelection()?.removeAllRanges();
+  }, []);
   const multiple = useCallback(() => {
-    if (!assistantPending.current) setSelection(undefined);
+    setSelection(undefined);
     setMessage('请在一个段落内划选文字');
   }, []);
-  function go(id: string, center = false) {
+  function go(id: string, center: boolean | 'nearest' = false, keepSide = false) {
     setPreview(undefined);
     if (innerWidth <= 1090) setLeft(false);
-    if (isMobile()) setRight(false);
+    if (isMobile() && !keepSide) setRight(false);
     requestAnimationFrame(() => {
       const node = scroll.current?.querySelector<HTMLElement>('[data-block="' + CSS.escape(id) + '"]');
-      node?.scrollIntoView({ block: center ? 'center' : 'start', behavior: 'instant' });
+      node?.scrollIntoView({
+        block: center === 'nearest' ? 'nearest' : center ? 'center' : 'start',
+        behavior: 'instant',
+      });
       if (!id) scroll.current?.scrollTo(0, 0);
     });
+  }
+  function locateRecord(target: Target, openChat = false) {
+    window.getSelection()?.removeAllRanges();
+    select(target);
+    go(target.block.id, true, openChat);
+    if (openChat) side();
   }
   function locateNote(n: Note) {
     const b = book.get(n.id);
@@ -311,7 +354,7 @@ function Workspace({
       setMessage('原句有变化，已定位到所在段落');
     }
   }
-  function side(target: 'assistant' | 'notes' = 'assistant') {
+  function side(target: Panel = 'assistant') {
     setRight(true);
     setTab(target);
     if (innerWidth <= 1090) setLeft(false);
@@ -325,6 +368,7 @@ function Workspace({
       setProblem(current.readonly);
       return;
     }
+    window.getSelection()?.removeAllRanges();
     setModal('edit');
   }
   function annotate() {
@@ -333,28 +377,46 @@ function Workspace({
       setModal('note');
     }
   }
-  function afterChange(block: Block) {
-    setSelection(targetFor(block));
+  function afterChange(accepted = false, keepSide = false) {
+    const edit = book.lastEdit;
+    if (!edit) return;
+    discussions.changed(edit, accepted);
+    setNotes((list) => {
+      const next = list.map((n) => {
+        const moved = translate(n.target, edit);
+        return moved === n.target ? n : { ...n, target: moved };
+      });
+      return next.every((n, i) => n === list[i]) ? list : next;
+    });
+    setSelection(edit.after);
     setModal(null);
     refresh((v) => v + 1);
     window.getSelection()?.removeAllRanges();
-    go(block.id, true);
+    go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
   }
-  function apply(text: string) {
+  function apply(text: string, accepted = false) {
     if (!selection) return;
     try {
-      const changed = book.apply(selection, text);
-      afterChange(changed);
+      book.apply(selection, text);
+      afterChange(accepted);
       setMessage('修改已应用，可撤销');
     } catch (e) {
       setProblem(errorText(e));
     }
   }
+  function restore(block: Block) {
+    try {
+      book.restore(block);
+      afterChange(false, true);
+      setMessage('本段已还原，可撤销');
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  }
   function history(undo: boolean) {
-    if (assistantPending.current && !confirm('继续将清除当前建议和输入，仍要操作吗？')) return;
     const changed = undo ? book.undo() : book.redo();
     if (changed) {
-      afterChange(changed);
+      afterChange();
       setMessage(undo ? '已撤销修改' : '已重做修改');
     }
   }
@@ -381,12 +443,28 @@ function Workspace({
       setMessage('已发起下载，原文件未覆盖');
     }, tracked);
   }
+  function savePrivateCopy() {
+    try {
+      remember();
+      const data = saveSession({ book, notes, selection, discussions, place: place.current });
+      download(Uint8Array.from(data).buffer, title + '.paperalong');
+      snapshot.current = {
+        notes,
+        revision: discussions.revision(),
+        hadRecords: discussions.records.length > 0,
+      };
+      book.markSaved();
+      setModal(null);
+      setMessage('已发起工作稿下载，请妥善保管');
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  }
   function layout() {
     if (preview) {
       setPreview(undefined);
-      requestAnimationFrame(() => scroll.current?.scrollTo(0, readingTop.current));
     } else {
-      readingTop.current = scroll.current?.scrollTop ?? 0;
+      remember();
       withFile(setPreview);
     }
   }
@@ -394,11 +472,21 @@ function Workspace({
     const keydown = (e: KeyboardEvent) => {
       if (
         e.isComposing ||
+        e.defaultPrevented ||
         document.querySelector('dialog[open]') ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLInputElement
       )
         return;
+      if (inlineEditing) {
+        if (e.key === 'Escape') setModal(null);
+        return;
+      }
+      if (e.key === 'F2' && selection && !preview) {
+        e.preventDefault();
+        edit();
+        return;
+      }
       if (e.key === 'Escape') {
         if (isMobile()) setRight(false);
         if (innerWidth <= 1090) setLeft(false);
@@ -432,7 +520,7 @@ function Workspace({
 
   return (
     <div className={'shell' + (left ? ' show-left' : '') + (right ? ' show-right' : '')}>
-      <header className="top">
+      <header className="top" inert={inlineEditing}>
         <button
           className="mobile-only icon-btn"
           onClick={() => {
@@ -451,6 +539,7 @@ function Workspace({
           <span className={'file-icon' + (isWord ? '' : ' tex')}>{isWord ? 'W' : 'T'}</span>
           <strong title={name}>{name}</strong>
           {demo && <span className="file-tag">示例稿</span>}
+          {restored && <span className="file-tag">工作稿</span>}
           {book.dirty && (
             <span title="有尚未导出的修改" className="unsaved">
               ●
@@ -458,7 +547,7 @@ function Workspace({
           )}
         </div>
         <div className="top-actions">
-          <button onClick={open} title="打开论文 (Ctrl+O)" aria-label="打开论文">
+          <button onClick={open} title="打开论文或工作稿 (Ctrl+O)" aria-label="打开论文">
             <FolderOpen />
             <span>打开论文</span>
           </button>
@@ -497,7 +586,7 @@ function Workspace({
       {left && (
         <button aria-label="收起目录" className="scrim left-scrim" onClick={() => setLeft(false)} />
       )}
-      <nav className="outline" aria-label="文稿大纲">
+      <nav className="outline" inert={inlineEditing} aria-label="文稿大纲">
         <div className="pane-heading">
           <span>
             <List />
@@ -539,7 +628,7 @@ function Workspace({
       </nav>
 
       <section className="canvas">
-        <div className="toolbar">
+        <div className="toolbar" inert={inlineEditing}>
           {!left && (
             <button
               title="显示目录"
@@ -576,7 +665,12 @@ function Workspace({
                   <Highlighter />
                   笔记
                 </button>
-                <button className="not-mobile" disabled={!current || !!current.readonly} onClick={edit}>
+                <button
+                  className="not-mobile"
+                  title="编辑选文 (F2)"
+                  disabled={!current || !!current.readonly}
+                  onClick={edit}
+                >
                   <PencilLine />
                   编辑
                 </button>
@@ -604,6 +698,11 @@ function Workspace({
           >
             <Reader
               blocks={book.blocks}
+              editor={
+                inlineEditing && selection
+                  ? { target: selection, commit: apply, cancel: () => setModal(null) }
+                  : undefined
+              }
               active={selection}
               noted={marked}
               onSelect={select}
@@ -631,7 +730,7 @@ function Workspace({
       {right && (
         <button aria-label="收起助手" className="scrim right-scrim" onClick={() => setRight(false)} />
       )}
-      <aside className="sidebar" aria-label="改稿工具">
+      <aside className="sidebar" inert={inlineEditing} aria-label="改稿工具">
         <div className="pane-heading tab-row">
           <button aria-pressed={tab === 'assistant'} onClick={() => setTab('assistant')}>
             <Sparkles />
@@ -640,6 +739,10 @@ function Workspace({
           <button aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>
             <NotebookPen />
             笔记{notes.length > 0 ? ' ' + notes.length : ''}
+          </button>
+          <button aria-pressed={tab === 'records'} onClick={() => setTab('records')}>
+            <History />
+            记录
           </button>
           <button aria-label="关闭侧栏" title="收起侧栏" onClick={() => setRight(false)}>
             <X />
@@ -655,13 +758,17 @@ function Workspace({
             target={selection}
             model={model}
             sample={sampleProposal}
-            pending={assistantPending}
+            discussions={discussions}
+            blocks={book.blocks}
             onSetup={() => setModal('settings')}
             onLocate={() => current && go(current.id, true)}
             onClear={() => select()}
-            onApply={apply}
+            onApply={(text) => apply(text, true)}
           />
         </div>
+        {tab === 'records' && (
+          <Records discussions={discussions} book={book} locate={locateRecord} restore={restore} />
+        )}
         {tab === 'notes' && (
           <section className="notes">
             <button className="outline-btn" disabled={!selection} onClick={annotate}>
@@ -690,7 +797,7 @@ function Workspace({
                 </section>
               ))
             )}
-            <p className="hint">笔记只在本次会话保留，与论文分开导出。</p>
+            <p className="hint">笔记不写入论文。可下载纯文本，或保存私人工作稿以便继续修改。</p>
             {!!notes.length && (
               <button
                 onClick={() =>
@@ -707,7 +814,7 @@ function Workspace({
           </section>
         )}
       </aside>
-      {modal === 'edit' && selection && (
+      {modal === 'edit' && selection && current?.cell && (
         <EditDialog
           target={selection}
           initial={selection.original}
@@ -759,11 +866,25 @@ function Workspace({
           <div className="edit-body">
             <div className="setting">
               正文字号
-              <button title="调小" disabled={size <= 14} onClick={() => setSize(size - 1)}>
+              <button
+                title="调小"
+                disabled={size <= 14}
+                onClick={() => {
+                  remember();
+                  setSize(size - 1);
+                }}
+              >
                 <Minus />
               </button>
               {size}
-              <button title="调大" disabled={size >= 26} onClick={() => setSize(size + 1)}>
+              <button
+                title="调大"
+                disabled={size >= 26}
+                onClick={() => {
+                  remember();
+                  setSize(size + 1);
+                }}
+              >
                 <Plus />
               </button>
             </div>
@@ -775,7 +896,10 @@ function Workspace({
                 max="2.5"
                 step=".05"
                 value={spacing}
-                onChange={(e) => setSpacing(Number(e.target.value))}
+                onChange={(e) => {
+                  remember();
+                  setSpacing(Number(e.target.value));
+                }}
               />
             </label>
             <p className="hint">仅调整屏幕上的阅读效果，保留原文件排版。</p>
@@ -800,9 +924,11 @@ function Workspace({
               </>
             )}
             <p>
-              原文件在浏览器处理。模型请求会发送选区文字、修改要求、当前候选和最近四轮对话。公式与引用以编号标记代替。
+              原文件在浏览器处理。模型请求会发送选区文字、修改要求、当前候选和最近四轮对话。勾选「前后文」后，本轮还会发送上方预览的内容。识别出的公式与引用以标记代替。
             </p>
-            <p>字号与行距保存在本机。修改和笔记暂存在本页。退出、刷新或切换稿件前，请下载副本和笔记。</p>
+            <p>
+              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留笔记、对话与阅读位置，可在导出时保存私人工作稿。
+            </p>
             {!demo && (
               <button className="outline-btn" onClick={sample}>
                 打开示例稿
@@ -817,6 +943,17 @@ function Workspace({
             <p className="hint">
               只导出已应用的修改，原文件保持不变。未采纳的建议、对话和本页笔记均不会写入论文。
             </p>
+            <button
+              className="export-summary"
+              onClick={() => {
+                setModal(null);
+                side('records');
+              }}
+            >
+              <History />
+              查看本次改稿记录
+              <ChevronRight />
+            </button>
             <button className="export-option" onClick={() => exportCopy(false)}>
               <FileText />
               下载 {isWord ? 'Word' : 'LaTeX'} 副本
@@ -858,6 +995,17 @@ function Workspace({
                 <ChevronRight />
               </button>
             )}
+            <div className="private-save">
+              <button className="export-option" onClick={savePrivateCopy}>
+                <LockKeyhole />
+                保存私人工作稿
+                <ChevronRight />
+              </button>
+              <p>
+                下次用「打开论文」载入 .paperalong
+                文件，继续上次的进度。含原件、修改、笔记、对话及未发送的草稿。文件未加密，请勿作为论文发送。
+              </p>
+            </div>
           </div>
         </Dialog>
       )}

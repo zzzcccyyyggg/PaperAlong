@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowUp,
   Check,
@@ -11,26 +11,27 @@ import {
   PencilLine,
   Sparkles,
   Square,
+  TextQuote,
   X,
 } from 'lucide-react';
-import { checkCandidate, displayText, MAX_SELECTION, type Target } from '../document/model';
+import { checkCandidate, displayText, MAX_SELECTION, type Block, type Target } from '../document/model';
 import { combinePieces, suggestionPieces } from '../document/suggestions';
 import { Comparison, Dialog } from './shared';
 
-const example = '树冠覆盖率较高的街道上，行人报告的热舒适度更高。';
+import { surrounding } from '../document/context';
+import { NumberCheck } from './NumberCheck';
+import { Discussions, type Mode } from '../workspace/discussions';
 type Props = {
   target?: Target;
   sample: boolean;
   model?: string;
-  pending: MutableRefObject<boolean>;
+  discussions: Discussions;
+  blocks: Block[];
   onApply: (s: string) => void;
   onSetup: () => void;
   onLocate: () => void;
   onClear: () => void;
 };
-type Mode = 'revise' | 'discuss';
-type Turn = { question: string; answer: string; mode: Mode };
-
 export function GuardInfo({ target }: { target: Target }) {
   if (!target.guards.length) return null;
   return (
@@ -71,6 +72,12 @@ export function EditDialog({
           rows={7}
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              e.preventDefault();
+              if (!error && value !== target.original) commit(value);
+            }
+          }}
           maxLength={MAX_SELECTION * 2}
         />
         <GuardInfo target={target} />
@@ -98,16 +105,27 @@ export function Assistant({
   target,
   sample,
   model,
-  pending,
+  discussions,
+  blocks,
   onApply,
   onSetup,
   onLocate,
   onClear,
 }: Props) {
-  const [history, setHistory] = useState<Turn[]>([]);
-  const [proposal, setProposal] = useState(sample ? example : '');
-  const [isExample, setExample] = useState(sample);
-  const [input, setInput] = useState('');
+  useSyncExternalStore(discussions.subscribe, discussions.revision);
+  const active = discussions.find(target);
+  const draft = useMemo(
+    () => active ?? discussions.open(target, sample),
+    [active, discussions, target, sample],
+  );
+  const { history, proposal, isExample, input, mode, busy, problem } = draft.data;
+  const setInput = (input: string) => draft.update({ input });
+  const setMode = (mode: Mode) => draft.update({ mode });
+  const [include, setInclude] = useState(false);
+  const context = useMemo(
+    () => (model && target ? surrounding(blocks, target) : undefined),
+    [model, blocks, target],
+  );
   const [editing, setEditing] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const pieces = useMemo(
@@ -117,76 +135,18 @@ export function Assistant({
   const choices = pieces.filter((p) => p.change !== undefined);
   const [skipped, setSkipped] = useState(new Set<number>());
   const chosen = combinePieces(pieces, skipped);
-  const [mode, setMode] = useState<Mode>(target?.block.readonly ? 'discuss' : 'revise');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
-  const controller = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    pending.current = Boolean(input || busy || editing || choosing || (proposal && !isExample));
-    return () => {
-      pending.current = false;
-    };
-  }, [pending, input, busy, editing, choosing, proposal, isExample]);
   useEffect(() => {
     const el = list.current;
     if (el && (history.length || busy || problem)) el.scrollTop = el.scrollHeight;
   }, [history, busy, problem, proposal]);
 
-  async function submit() {
+  function submit() {
     if (!target || !input.trim() || busy) return;
-    if (!model) {
-      onSetup();
-      return;
-    }
-    if (target.original.length > MAX_SELECTION) {
-      setProblem('选文过长，请选择 6000 字以内的片段。');
-      return;
-    }
-    const question = input.trim();
-    const abort = new AbortController();
-    controller.current = abort;
-    setBusy(true);
-    setProblem('');
-    try {
-      const res = await fetch('/api/assist', {
-        method: 'POST',
-        signal: abort.signal,
-        headers: { 'Content-Type': 'application/json', 'X-PaperAlong': '1' },
-        body: JSON.stringify({
-          mode,
-          text: target.original,
-          instruction: question,
-          previous: proposal,
-          history: history.slice(-4).map(({ question, answer }) => ({ question, answer })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.answer) throw new Error(data.error || '未获得有效回答。');
-      if (abort.signal.aborted) return;
-      const answer: string = data.answer;
-      setHistory((h) => [...h, { question, answer, mode }]);
-      setInput('');
-      if (mode === 'revise') {
-        if (answer === target.original) {
-          setProposal('');
-          setExample(false);
-          setProblem('模型建议保留原文，可以继续提出修改要求。');
-        } else {
-          setProposal(answer);
-          setExample(false);
-        }
-      }
-    } catch (e) {
-      if (!abort.signal.aborted) setProblem(e instanceof Error ? e.message : '请求失败，请重试。');
-    } finally {
-      if (controller.current === abort) {
-        controller.current = null;
-        setBusy(false);
-      }
-    }
+    if (!model) return onSetup();
+    void draft.submit(fetch, include ? context : undefined);
+    setInclude(false);
   }
   const notice = target && proposal ? checkCandidate(target, proposal) : '';
   return (
@@ -228,9 +188,7 @@ export function Assistant({
                   <button
                     disabled={busy}
                     onClick={() => {
-                      setExample(false);
-                      setProblem('');
-                      setProposal(answer);
+                      draft.update({ isExample: false, problem: '', proposal: answer });
                     }}
                   >
                     使用这版
@@ -269,7 +227,11 @@ export function Assistant({
               </button>
             </div>
             <Comparison before={displayText(target)} after={displayText(target, proposal)} />
-            {notice && <p className="error">{notice}</p>}
+            {notice ? (
+              <p className="error">{notice}</p>
+            ) : (
+              <NumberCheck before={target.original} after={proposal} />
+            )}
             <div className="review-actions">
               <button
                 className="main-btn"
@@ -283,9 +245,7 @@ export function Assistant({
                 className="outline-btn"
                 disabled={busy}
                 onClick={() => {
-                  setProposal('');
-                  setProblem('');
-                  setExample(false);
+                  draft.update({ isExample: false, problem: '', proposal: '' });
                 }}
               >
                 保留原文
@@ -305,7 +265,7 @@ export function Assistant({
         )}
       </div>
       <div className="composer">
-        {target && !busy && (
+        {target && !busy && !include && (
           <div className="shortcuts">
             {!target.block.readonly && (
               <>
@@ -338,6 +298,30 @@ export function Assistant({
             >
               检查逻辑
             </button>
+          </div>
+        )}
+        {include && context && (
+          <div className="context-preview">
+            <div className="section-meta">
+              <strong>仅本次附上前后文</strong>
+              <button aria-label="移除前后文" onClick={() => setInclude(false)}>
+                <X />
+              </button>
+            </div>
+            <div className="context-text">
+              {context.before && (
+                <p>
+                  <b>前</b>
+                  {context.before}
+                </p>
+              )}
+              {context.after && (
+                <p>
+                  <b>后</b>
+                  {context.after}
+                </p>
+              )}
+            </div>
           </div>
         )}
         <form
@@ -396,13 +380,25 @@ export function Assistant({
                 手写建议
               </button>
             )}
+            {context && !busy && (
+              <button
+                type="button"
+                aria-label="附上前后文"
+                aria-pressed={include}
+                title="预览前后文，仅随下一次提问发送"
+                onClick={() => setInclude(!include)}
+              >
+                <TextQuote />
+                前后文
+              </button>
+            )}
             {busy ? (
               <button
                 key="stop"
                 type="button"
                 className="send"
                 aria-label="停止生成"
-                onClick={() => controller.current?.abort()}
+                onClick={() => draft.stop()}
               >
                 <Square />
               </button>
@@ -421,7 +417,11 @@ export function Assistant({
         </form>
         <button className="api-hint" onClick={onSetup}>
           <CircleHelp />
-          {model ? '发送选文、要求与最近四轮对话' : '未连接模型 · 查看接入方式'}
+          {model
+            ? include
+              ? '本轮将附带上方预览的前后文'
+              : '发送选文、要求、候选与最近四轮对话'
+            : '未连接模型 · 查看接入方式'}
         </button>
       </div>
       {choosing && target && (
@@ -447,14 +447,14 @@ export function Assistant({
             </div>
             <b>预览</b>
             <p className="result">{displayText(target, chosen)}</p>
+            <NumberCheck before={target.original} after={chosen} />
             <div className="dialog-actions">
               <button onClick={() => setChoosing(false)}>取消</button>
               <button
                 className="main-btn"
                 disabled={!!checkCandidate(target, chosen)}
                 onClick={() => {
-                  setProposal(chosen === target.original ? '' : chosen);
-                  setExample(false);
+                  draft.update({ isExample: false, proposal: chosen === target.original ? '' : chosen });
                   setChoosing(false);
                 }}
               >
@@ -472,10 +472,8 @@ export function Assistant({
           target={target}
           initial={proposal || target.original}
           commit={(value) => {
-            setExample(false);
-            setProposal(value);
+            draft.update({ isExample: false, proposal: value, problem: '' });
             setEditing(false);
-            setProblem('');
           }}
         />
       )}

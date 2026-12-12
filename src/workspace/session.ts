@@ -1,0 +1,197 @@
+import { strToU8, unzipSync, zipSync } from 'fflate';
+import {
+  MAX_FILE,
+  Manuscript,
+  checkCandidate,
+  displayText,
+  openable,
+  targetFor,
+  type Block,
+  type Target,
+} from '../document/model.ts';
+import { readTex } from '../document/tex.ts';
+import { Discussions, type Mode, type Turn } from './discussions.ts';
+
+export type Note = { id: string; quote: string; body: string; target: Target };
+export type Place = { index: number; fraction: number };
+export type Session = {
+  book: Manuscript;
+  notes: Note[];
+  discussions: Discussions;
+  selection?: Target;
+  place?: Place;
+};
+type Anchor = { index: number; quote: string } & (
+  { archived: true } | { archived: false; start: number; end: number }
+);
+type SavedSession = {
+  version: 1;
+  name: string;
+  edits: { index: number; before: string; after: string }[];
+  notes: { anchor: Anchor; body: string }[];
+  chats: { anchor: Anchor; history: Turn[]; input: string; proposal: string; mode: Mode }[];
+  selection?: Anchor;
+  place?: Place;
+};
+
+const MAX_META = 8 * 1024 * 1024;
+const MAX_PACKAGE = MAX_FILE + MAX_META + 4096;
+const invalid = '工作稿不完整或版本不兼容，请重新选择文件。';
+function requireValid(value: unknown): asserts value {
+  if (!value) throw Error(invalid);
+}
+const isText = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
+const isMode = (m: string) => m === 'discuss' || m === 'revise';
+const isIndex = (i: number, blocks: Block[]) => Number.isSafeInteger(i) && i >= 0 && i < blocks.length;
+export function isPackage(name: string) {
+  return /\.paperalong$/i.test(name);
+}
+export function checkFile(name: string, size: number) {
+  if (!isPackage(name)) return openable(name, size);
+  if (size < 1 || size > MAX_PACKAGE) throw Error('工作稿为空或超过文件限制。');
+}
+
+async function readOriginal(name: string, data: Uint8Array) {
+  openable(name, data.byteLength);
+  const parser = /\.tex$/i.test(name) ? readTex : (await import('../document/word.ts')).readWord;
+  return new Manuscript(parser(name, data));
+}
+
+export async function openSession(name: string, bytes: Uint8Array): Promise<Session> {
+  checkFile(name, bytes.byteLength);
+  const discussions = new Discussions();
+  if (!isPackage(name)) return { book: await readOriginal(name, bytes), notes: [], discussions };
+  try {
+    // A workspace contains exactly two uncompressed entries with fixed names.
+    // Do not expand arbitrary archives, or use archive paths as filesystem paths.
+    const names = new Set<string>();
+    const files = unzipSync(bytes, {
+      filter: (entry) => {
+        requireValid(
+          !names.has(entry.name) && ['workspace.json', 'source.docx', 'source.tex'].includes(entry.name),
+        );
+        names.add(entry.name);
+        requireValid(
+          entry.compression === 0 &&
+            entry.size === entry.originalSize &&
+            entry.size <= (entry.name === 'workspace.json' ? MAX_META : MAX_FILE),
+        );
+        return true;
+      },
+    });
+    requireValid(names.size === 2 && names.has('workspace.json'));
+    const m: SavedSession = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(files['workspace.json']),
+    );
+    requireValid(m.version === 1 && isText(m.name, 512) && !/[/\\\x00-\x1f]/u.test(m.name));
+    const source = /\.docx$/i.test(m.name) ? 'source.docx' : 'source.tex';
+    requireValid(
+      names.has(source) && Array.isArray(m.edits) && Array.isArray(m.notes) && Array.isArray(m.chats),
+    );
+    const book = await readOriginal(m.name, files[source]);
+    const { blocks } = book;
+    const changed = new Set<number>();
+    for (const { index, before, after } of m.edits) {
+      requireValid(isIndex(index, blocks) && !changed.has(index) && typeof after === 'string');
+      changed.add(index);
+      const t = targetFor(blocks[index]);
+      requireValid(t.original === before);
+      book.apply(t, after);
+    }
+    // Reconstruct the saved state as a baseline. Replaying changes in file order
+    // is not a chronological undo history.
+    book.beginSession();
+    function resolve(anchor: Anchor): Target {
+      requireValid(isIndex(anchor.index, blocks) && typeof anchor.quote === 'string');
+      const block = blocks[anchor.index];
+      if (anchor.archived === true) {
+        // Keep changed quotes readable, with a distinct block identity. Never
+        // attach them to a live paragraph by a text search.
+        return targetFor({ ...block, text: anchor.quote, guards: [], readonly: '原句已变。' });
+      }
+      const { start, end } = anchor;
+      requireValid(
+        anchor.archived === false &&
+          Number.isSafeInteger(start) &&
+          Number.isSafeInteger(end) &&
+          start >= 0 &&
+          start < end &&
+          end <= block.text.length,
+      );
+      const t = targetFor(block, start, end);
+      requireValid(start === t.start && end === t.end && displayText(t) === anchor.quote);
+      return t;
+    }
+    if (m.selection) requireValid(m.selection.archived === false);
+    const selection = m.selection ? resolve(m.selection) : undefined;
+    if (m.place)
+      requireValid(
+        isIndex(m.place.index, blocks) &&
+          Number.isFinite(m.place.fraction) &&
+          m.place.fraction >= 0 &&
+          m.place.fraction <= 1,
+      );
+    const notes = m.notes.map(({ anchor, body }) => {
+      requireValid(isText(body, 4000));
+      const target = resolve(anchor);
+      return { target, quote: anchor.quote, id: target.block.id, body };
+    });
+    for (const { anchor, history, input, proposal, mode } of m.chats.reverse()) {
+      const target = resolve(anchor);
+      requireValid(
+        isText(input, 1500) && isText(proposal, 12000) && isMode(mode) && Array.isArray(history),
+      );
+      requireValid(!discussions.find(target));
+      const turns = history.map(({ question, answer, mode }) => {
+        requireValid(isText(question, 1500) && isText(answer, 12000) && isMode(mode));
+        return { question, answer, mode };
+      });
+      discussions
+        .open(target)
+        .update({ history: turns, input, proposal, mode: target.block.readonly ? 'discuss' : mode });
+    }
+    return { book, discussions, notes, selection, place: m.place };
+  } catch {
+    throw Error(invalid);
+  }
+}
+
+export function saveSession({ book, notes, discussions, selection, place }: Session): Uint8Array {
+  const indices = new Map(book.blocks.map((b, i) => [b.id, i]));
+  function anchor(t: Target): Anchor {
+    const index = indices.get(t.block.id)!;
+    const quote = displayText(t);
+    return book.blocks[index] === t.block
+      ? { index, quote, archived: false, start: t.start, end: t.end }
+      : { index, quote, archived: true };
+  }
+  const { file } = book;
+  const edits = book.blocks.flatMap((b, index) => {
+    const original = file.blocks[index];
+    if (b.text === original.text) return [];
+    const before = targetFor(original).original,
+      after = targetFor(b).original;
+    if (checkCandidate(targetFor(original), after))
+      throw Error('存在超长段落或无法重新导入的特殊标记，请先导出普通副本。');
+    return [{ index, before, after }];
+  });
+  const data: SavedSession = {
+    version: 1,
+    name: file.name.replace(/[/\\\x00-\x1f]/gu, '_'),
+    edits,
+    place,
+    selection: selection ? anchor(selection) : undefined,
+    notes: notes.map((n) => ({ anchor: anchor(n.target), body: n.body })),
+    chats: discussions.records.map((entry) => {
+      const t = entry.target!;
+      const { history, mode, input, proposal, isExample } = entry.data;
+      return { anchor: anchor(t), history, mode, input, proposal: isExample ? '' : proposal };
+    }),
+  };
+  const manifest = strToU8(JSON.stringify(data));
+  if (manifest.length > MAX_META) throw Error('笔记和对话等工作记录超过 8 MB。请先导出普通副本和笔记。');
+  return zipSync(
+    { 'workspace.json': manifest, ['source.' + file.format]: file.export(file.blocks, false) },
+    { level: 0 },
+  );
+}

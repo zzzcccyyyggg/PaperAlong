@@ -119,8 +119,21 @@ try {
   assert.equal(await desk.evaluate(() => window.getSelection().toString()), '本研究选');
   await button(desk, '编辑').click();
   await desk.getByLabel('修改文字').fill('本次研究选');
-  await button(desk, '应用修改').click();
+  await desk.locator('article .inline-edit').waitFor();
+  await capture(desk, 'inline');
+  await desk.keyboard.press('Control+Enter');
+  await desk.locator('.excerpt p').getByText('本次研究选', { exact: true }).waitFor();
+  await desk.keyboard.press('F2');
+  await desk.getByLabel('修改文字').fill('不应写入');
+  await desk.keyboard.press('Escape');
+  await desk.locator('.inline-edit').waitFor({ state: 'detached' });
   assert.match(await desk.locator('article .line').nth(3).textContent(), /^本次研究选取 12/);
+  await button(desk, '记录').click();
+  await desk.locator('.record-card').getByText('还原本段').click();
+  assert.match(await desk.locator('article .line').nth(3).textContent(), /^本研究选取 12/);
+  await button(desk, '撤销').click();
+  assert.equal(await desk.locator('.records .record-card').count(), 1);
+  await button(desk, 'AI 助手').click();
   await desk.locator('article').evaluate((el) => {
     const lines = el.querySelectorAll('.line');
     window
@@ -174,6 +187,42 @@ try {
   await button(phone, '编辑').tap();
   await phone.getByLabel('修改文字').fill('树冠覆盖比例');
   await button(phone, '应用修改').tap();
+  await button(phone, '和 AI 讨论').tap();
+  await phone.getByLabel('给 AI 的要求').fill('等我核对统计口径');
+  await button(phone, '关闭侧栏').tap();
+  await button(phone, '导出副本').tap();
+  await phone.locator('.toast').waitFor({ state: 'hidden' });
+  await capture(phone, 'phone-save');
+  await button(phone, '关闭').tap();
+  const saved = await download(phone, '保存私人工作稿');
+  const resume = await load();
+  await resume
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'private.paperalong', mimeType: 'application/octet-stream', buffer: saved });
+  await resume.getByText('工作稿', { exact: true }).waitFor();
+  assert.equal(await resume.getByLabel('给 AI 的要求').inputValue(), '等我核对统计口径');
+  assert.ok(await resume.locator('.reading').evaluate((el) => el.scrollTop > 120));
+  assert.match(await resume.locator('.excerpt p').textContent(), /树冠覆盖比例/);
+  await resume.locator('.tab-row').getByText(/笔记/).click();
+  await resume.locator('.note').getByText('确认相关性').waitFor();
+  await button(resume, '记录').click();
+  await button(resume, '已改段落 2').click();
+  await resume.locator('.toast').waitFor({ state: 'hidden' });
+  await capture(resume, 'changes');
+  await resume.locator('.records .record-card').last().getByText('还原本段').click();
+  assert.equal(await resume.locator('td').first().textContent(), '树冠覆盖率');
+  assert.match(await resume.locator('article .line').nth(4).textContent(), /报告/);
+  await button(resume, '撤销').click();
+  assert.equal(await resume.locator('td').first().textContent(), '树冠覆盖比例');
+  const again = await download(resume, '下载带修订标记的 Word 副本');
+  const tracked = strFromU8(unzipSync(new Uint8Array(again))['word/document.xml']);
+  assert.match(tracked, /w:delText/);
+  assert.doesNotMatch(tracked, /等我核对|确认相关性/);
+  assert.equal(requests.length, 0);
+  await resume.close();
+  console.log(
+    '✓ mobile to desktop: private file, notes, input, scroll and selection, selective restore and tracked download',
+  );
   const phoneData = await download(phone, '下载 Word 副本');
   const xml = strFromU8(unzipSync(new Uint8Array(phoneData))['word/document.xml']);
   assert.match(xml, /树冠覆盖比例/);
@@ -211,19 +260,57 @@ try {
     await ai.locator('.turn').last().getByText(question, { exact: true }).waitFor();
   };
   await ai.getByLabel('助手模式').selectOption('discuss');
+  await button(ai, '附上前后文').click();
+  await ai
+    .locator('.context-preview')
+    .getByText(/12 条城市街道/)
+    .waitFor();
+  await capture(ai, 'context');
   await send('讨论证据');
+  assert.match(JSON.parse(requests[0].messages.at(-1).content).参考前文, /12 条城市街道/);
+  assert.match(JSON.parse(requests[0].messages.at(-1).content).参考后文, /午后时段/);
+  assert.equal(await ai.locator('.context-preview').count(), 0);
   assert.equal(await ai.locator('.suggestion').count(), 0);
   await ai.getByLabel('助手模式').selectOption('revise');
   await send('调整');
+  assert.ok(!JSON.stringify(requests[1]).includes('12 条城市街道'));
+  await ai.locator('article .line').nth(3).click();
+  assert.equal(await ai.locator('.turn').count(), 0);
+  await ai.getByLabel('给 AI 的要求').fill('这是另一段的草稿');
+  await button(ai, '记录').click();
+  await ai.locator('.record-card').filter({ hasText: '调整' }).getByText('继续讨论').click();
+  assert.equal(await ai.locator('.turn').count(), 2);
+  assert.ok(await ai.locator('.suggestion').isVisible());
   await send('再精简');
   assert.equal(requests.length, 3);
   const messages = requests[2].messages;
   assert.equal(messages.length, 6);
+  assert.ok(!JSON.stringify(messages).includes('另一段的草稿'));
   assert.match(JSON.parse(messages.at(-1).content).当前候选, /呈正相关/);
   assert.ok(!JSON.stringify(messages).includes('2.1  街段选择'));
   assert.equal(await ai.locator('article .line').nth(4).textContent(), original);
   await button(ai, '应用修改').click();
   assert.equal(await ai.locator('article .line').nth(4).textContent(), '树荫与热舒适度相关。');
+  assert.equal(await ai.locator('.turn').count(), 3);
+  await ai.locator('article .line').nth(3).click();
+  assert.equal(await ai.getByLabel('给 AI 的要求').inputValue(), '这是另一段的草稿');
+  await button(ai, '记录').click();
+  await capture(ai, 'conversations');
+  await button(ai, 'AI 助手').click();
+  await button(ai, '手写建议').click();
+  await ai
+    .getByLabel('修改文字')
+    .fill(
+      '本研究选取 21 条城市街道，结合微气候监测与行人问卷，探讨树冠覆盖率与夏季步行热舒适度之间的关系。',
+    );
+  await button(ai, '预览差异').click();
+  await ai
+    .locator('.number-check')
+    .getByText(/请核对/)
+    .waitFor();
+  assert.match(await ai.locator('.number-check').textContent(), /12.*21/);
+  await button(ai, '保留原文').click();
+  assert.match(await ai.locator('article .line').nth(3).textContent(), /12 条城市街道/);
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

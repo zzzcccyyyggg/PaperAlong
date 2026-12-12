@@ -129,3 +129,16 @@ test('closing a request cancels the upstream request', { timeout: 5000 }, async 
   await assert.rejects(res, { name: 'AbortError' });
   await cancelled.promise;
 });
+
+test('server accepts only bounded explicit context and drops unrelated fields', () => {
+  const messages = modelMessages({
+    ...input,
+    context: { before: '前文', after: '后文', extra: 'private-data' },
+  });
+  const prompt = JSON.parse(messages.at(-1)!.content);
+  assert.equal(prompt.参考前文, '前文');
+  assert.equal(prompt.参考后文, '后文');
+  assert.ok(!JSON.stringify(messages).includes('private-data'));
+  assert.throws(() => modelMessages({ ...input, context: { before: 'x'.repeat(601), after: '' } }));
+  assert.throws(() => modelMessages({ ...input, context: null }));
+});

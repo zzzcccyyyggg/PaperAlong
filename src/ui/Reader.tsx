@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import { NotebookPen, PencilLine, Sparkles, X } from 'lucide-react';
 import katex from 'katex';
 import { Dialog } from './shared';
+import { InlineEdit, type InlineEditor } from './InlineEdit';
 import 'katex/dist/katex.min.css';
 import { displayText, targetFor, type Block, type Guard, type Target } from '../document/model';
 
@@ -121,6 +122,7 @@ function pickedRange() {
 
 type ReaderProps = {
   blocks: Block[];
+  editor?: InlineEditor;
   active?: Target;
   noted: Set<string>;
   onSelect: (selection: Target) => void;
@@ -153,6 +155,7 @@ function paintRange(article: HTMLElement, active: Target) {
   CSS.highlights.set('paper-selection', new Highlight(range));
 }
 
+const noop = () => {};
 const Line = memo(function Line({
   block,
   active,
@@ -188,6 +191,7 @@ const Line = memo(function Line({
 
 export function Reader({
   blocks,
+  editor,
   active,
   noted,
   onSelect,
@@ -199,6 +203,7 @@ export function Reader({
 }: ReaderProps) {
   const article = useRef<HTMLElement>(null);
   const partial = !!(
+    !editor &&
     customHighlight &&
     active &&
     (active.start !== 0 || active.end !== active.block.text.length)
@@ -211,6 +216,7 @@ export function Reader({
     };
   }, [active, partial]);
   useEffect(() => {
+    if (editor) return;
     let timer: number;
     let dragging = false;
     const down = () => {
@@ -249,17 +255,20 @@ export function Reader({
       document.removeEventListener('pointercancel', up);
       document.removeEventListener('selectionchange', check);
     };
-  }, [blocks, onSelect, onMultiple]);
+  }, [blocks, onSelect, onMultiple, editor]);
 
-  const line = (block: Block) => (
-    <Line
-      key={block.id}
-      block={block}
-      active={!partial && active?.block === block ? active : undefined}
-      onSelect={onSelect}
-      noted={noted.has(block.id)}
-    />
-  );
+  const line = (block: Block) =>
+    editor?.target.block === block ? (
+      <InlineEdit key={block.id} {...editor} />
+    ) : (
+      <Line
+        key={block.id}
+        block={block}
+        active={!partial && active?.block === block ? active : undefined}
+        onSelect={editor ? noop : onSelect}
+        noted={noted.has(block.id)}
+      />
+    );
   const items = [];
   let i = 0;
   while (i < blocks.length) {
@@ -295,7 +304,7 @@ export function Reader({
     <article ref={article} className="paper">
       {items}
       <div className="paper-end">◆</div>
-      {active && (
+      {active && !editor && (
         <div className="touch-tools">
           <button disabled={!!active.block.readonly} onClick={onEdit}>
             <PencilLine />

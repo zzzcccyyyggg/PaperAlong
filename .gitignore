@@ -18,3 +18,5 @@ portable/
 .npmrc
 *.key
 *.pem
+
+*.paperalong

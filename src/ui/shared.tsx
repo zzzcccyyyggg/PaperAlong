@@ -63,9 +63,11 @@ export function Comparison({ before, after }: { before: string; after: string })
 export function download(data: BlobPart, name: string) {
   const url = URL.createObjectURL(
     new Blob([data], {
-      type: name.endsWith('.docx')
-        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        : 'text/plain;charset=utf-8',
+      type: name.endsWith('.paperalong')
+        ? 'application/octet-stream'
+        : name.endsWith('.docx')
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'text/plain;charset=utf-8',
     }),
   );
   const a = document.createElement('a');
