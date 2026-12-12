@@ -191,7 +191,8 @@ function App() {
   function openLocal(session: Session, name: string, demo: boolean) {
     setCandidate(undefined);
     pending.current = () => false;
-    setDoc({ session, restored: isPackage(name), demo, key: ++serial.current });
+    // load() reserved this key before parsing and uses it again to clear the busy state.
+    setDoc({ session, restored: isPackage(name), demo, key: serial.current });
   }
   async function load(file?: File, boot = false) {
     if (!(await beforeSwitch.current())) return;

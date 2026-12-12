@@ -68,6 +68,22 @@ async function login(mobile) {
   await p.goto(origin);
   const sign = p.getByRole('link', { name: '登录', exact: true });
   await sign.waitFor();
+  if (!mobile) {
+    const chooser = p.waitForEvent('filechooser');
+    await click(p, '导入论文');
+    await (await chooser).setFiles({
+      name: '步行观察.tex',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('街道两侧均设有步道。'),
+    });
+    const line = p.locator('article .line').first();
+    await line.waitFor();
+    await p.locator('.busy').waitFor({ state: 'detached' });
+    await line.click();
+    assert.match(await line.innerText(), /街道两侧/);
+    await p.goto(origin);
+    await sign.waitFor();
+  }
   assert.match(await p.title(), /青禾写作/);
   assert.equal(await p.locator('html').getAttribute('data-site-theme'), 'ocean');
   assert.equal(
