@@ -1,7 +1,8 @@
 import { displayText, MAX_FILE, targetFor } from '../document/model.ts';
+import { validCitation, type Citation } from './citations.ts';
 
 export type Part = { location: string; text: string };
-export type Reference = { title: string; parts: Part[] };
+export type Reference = { title: string; parts: Part[]; citations?: Citation[]; manual?: boolean };
 export type Clip = { source: Reference; part: Part };
 export const MAX_CLIPS = 3;
 const PART_LENGTH = 1600;
@@ -22,6 +23,23 @@ export function validateLibrary(items: Reference[]) {
     )
   ) {
     throw Error('文献格式无效。');
+  }
+  const numbers = new Set<number>();
+  for (const source of items) {
+    const entries = source.citations === undefined ? [] : source.citations;
+    const indices = new Set<number>();
+    if (
+      !Array.isArray(entries) ||
+      (source.manual !== undefined &&
+        (source.manual !== true || source.parts.length !== 1 || entries.length !== 1))
+    )
+      throw Error('引用条目格式无效。');
+    for (const c of entries) {
+      if (!validCitation(c, source) || numbers.has(c.number) || indices.has(c.index))
+        throw Error('请检查引用编号、题名和作者等信息。');
+      indices.add(c.index);
+      numbers.add(c.number);
+    }
   }
   if (new TextEncoder().encode(JSON.stringify(items)).length > MAX_LIBRARY) throw Error(tooLarge);
 }
@@ -55,6 +73,13 @@ export function makeReference(title: string, sections: Iterable<Part>): Referenc
   return result;
 }
 
+// Keep identifying fields accessible in the first excerpt even when an
+// abstract occurs first and spans several excerpts.
+function metadataFirst(lines: string[]) {
+  const isAbstract = (s: string) => /^(?:abstract = |(?:AB|N2)  - )/iu.test(s);
+  return [...lines.filter((s) => !isAbstract(s)), ...lines.filter(isAbstract)].join('\n');
+}
+
 // Extract bibliographic fields only. Keep local paths, private notes and tags
 // from reference managers out of the preview as well as the model request.
 function* bibliography(text: string, ris: boolean): Generator<Part> {
@@ -64,7 +89,7 @@ function* bibliography(text: string, ris: boolean): Generator<Part> {
       const fields = record
         .split('\n')
         .filter((s) => /^(TI|T1|T2|AU|A1|PY|Y1|DO|JO|JF|JA|VL|IS|SP|EP|AB|N2)  - /i.test(s));
-      if (fields.length) yield { location: '条目 ' + ++index, text: fields.join('\n') };
+      if (fields.length) yield { location: '条目 ' + ++index, text: metadataFirst(fields) };
     }
   } else {
     for (const record of text.split(/^[ \t]*@(?=[a-z]+\s*[{(])/im).slice(1)) {
@@ -75,7 +100,7 @@ function* bibliography(text: string, ris: boolean): Generator<Part> {
       // multiline values, instead of splitting all fields on commas.
       const assignment = /\b([a-z][\w-]*)\s*=\s*/gi;
       assignment.lastIndex = key[0].length;
-      for (let m; (m = assignment.exec(record));) {
+      for (let m; (m = assignment.exec(record)); ) {
         const start = assignment.lastIndex;
         const opening = record[start];
         let depth = 0,
@@ -98,20 +123,20 @@ function* bibliography(text: string, ris: boolean): Generator<Part> {
             break;
         }
         if (
-          /^(author|editor|title|booktitle|journal|journaltitle|year|date|publisher|volume|number|pages|doi|abstract)$/i.test(
+          /^(author|editor|title|booktitle|journal|journaltitle|howpublished|year|date|publisher|volume|number|pages|doi|abstract)$/i.test(
             m[1],
           )
         ) {
           const value = (
             opening === '{' || opening === '"' ? record.slice(start + 1, i) : record.slice(start, i)
           ).trim();
-          if (value) fields.push(m[1] + ' = ' + value);
+          if (value) fields.push(m[1] + ' = ' + value.replace(/\s*\n\s*/gu, ' '));
         }
         assignment.lastIndex = i + 1;
       }
       if (fields.length) {
         index++;
-        yield { location: key[1], text: key[1] + '\n' + fields.join('\n') };
+        yield { location: key[1], text: key[1] + '\n' + metadataFirst(fields) };
       }
     }
   }

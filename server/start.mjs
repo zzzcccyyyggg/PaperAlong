@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeApi, modelConfig } from './assist.mjs';
+import { makeProjectApi } from './projects.mjs';
 
 try {
   process.loadEnvFile();
@@ -10,7 +11,7 @@ try {
   if (e.code !== 'ENOENT') throw e;
 }
 const root = fileURLToPath(new URL('../dist', import.meta.url));
-const api = makeApi(modelConfig());
+const api = makeProjectApi(makeApi(modelConfig()));
 const types = {
   '.txt': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',

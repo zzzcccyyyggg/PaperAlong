@@ -13,6 +13,7 @@ export interface Block {
   guards: Guard[];
   readonly?: string;
   latex?: boolean;
+  noInsert?: boolean;
   cell?: { table: number; row: number; col: number };
 }
 
@@ -63,6 +64,7 @@ export function checkCandidate(target: Target, candidate: string): string | unde
   if (target.block.readonly) return target.block.readonly;
   if (!candidate.trim()) return '请保留正文内容。';
   if (candidate.length > MAX_SELECTION * 2) return '建议过长，请分段修改。';
+  if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '段落包含无法保存的字符。';
   if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate))
     return '请保留段落结构，不要插入换行或制表符。';
   if (target.block.latex && /[\\{}$%&_^#~]/u.test(candidate))
@@ -103,8 +105,27 @@ export function applyCandidate(block: Block, target: Target, candidate: string):
   return { ...block, text, guards };
 }
 
-export type Edit = { before: Target; after: Target };
-type Change = Edit & { index: number };
+export type Edit = { before: Target; after: Target; structural?: true };
+type Change = Edit & { index: number; added?: Block[]; removed?: Block[] };
+export type Insertion = { index: number; text: string };
+
+// New paragraphs are plain text in memory. Only the TeX exporter escapes
+// them. A user typing a percent sign should never create a source comment.
+export function paragraphs(text: string) {
+  if (text.length > 32000) throw Error('一次最多可添加 32000 字。');
+  const lines = text
+    .split(/[\r\n\u2028\u2029]+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return lines.map((line) => makeParagraph('', line));
+}
+
+function makeParagraph(id: string, text: string): Block {
+  const block: Block = { id, text, guards: [], kind: 'prose' };
+  const problem = checkCandidate(targetFor(block), text);
+  if (problem) throw Error(problem);
+  return block;
+}
 
 export function sameTarget(a?: Target, b?: Target) {
   return !!(a && b && a.block === b.block && a.start === b.start && a.end === b.end);
@@ -112,8 +133,8 @@ export function sameTarget(a?: Target, b?: Target) {
 
 // Translate only ranges known to be unaffected. A stale suggestion must never
 // follow an identical phrase elsewhere in the paragraph.
-export function translate(target: Target, { before, after }: Edit) {
-  if (target.block !== before.block) return target;
+export function translate(target: Target, { before, after, structural }: Edit) {
+  if (structural || target.block !== before.block) return target;
   if (target.end <= before.start) return targetFor(after.block, target.start, target.end);
   if (target.start >= before.end) {
     const offset = after.end - before.end;
@@ -128,6 +149,11 @@ export class Manuscript {
   readonly file: DocumentFile;
   readonly blocks: Block[];
   private readonly indices = new Map<string, number>();
+  private readonly originals = new Map<string, Block>();
+  // Keep notes and discussions attached to removed text navigable, without
+  // reattaching them to a new paragraph that happens to use the same words.
+  private readonly detached = new Map<string, string>();
+  private serial = 0;
   private past: Change[] = [];
   private future: Change[] = [];
   private saved: Block[];
@@ -137,10 +163,18 @@ export class Manuscript {
     this.file = file;
     this.blocks = file.blocks.slice();
     this.saved = this.blocks.slice();
+    file.blocks.forEach((b) => this.originals.set(b.id, b));
+    this.reindex();
+  }
+  private reindex() {
+    this.indices.clear();
     this.blocks.forEach((b, index) => this.indices.set(b.id, index));
   }
   get dirty() {
-    return this.blocks.some((b, i) => b.text !== this.saved[i].text);
+    return (
+      this.blocks.length !== this.saved.length ||
+      this.blocks.some((b, i) => b.id !== this.saved[i].id || b.text !== this.saved[i].text)
+    );
   }
   get canUndo() {
     return this.past.length > 0;
@@ -158,7 +192,48 @@ export class Manuscript {
     this.saved = this.blocks.slice();
   }
   get(id: string) {
+    while (this.detached.has(id)) id = this.detached.get(id)!;
     return this.blocks[this.indices.get(id) ?? -1];
+  }
+  original(block: Block) {
+    return this.originals.get(block.id);
+  }
+  canInsertAfter(block: Block) {
+    return !block.readonly && !block.cell && !block.noInsert && this.get(block.id) === block;
+  }
+  private identify(b: Block) {
+    b.id = 'added-' + ++this.serial;
+    return b;
+  }
+  insertAfter(block: Block, text: string) {
+    if (!this.canInsertAfter(block)) throw Error('请在可编辑的正文段落后添加新段落。');
+    const added = paragraphs(text).map((b) => this.identify(b));
+    if (!added.length) throw Error('请先输入新段落。');
+    return this.push({
+      structural: true,
+      index: this.indices.get(block.id)! + 1,
+      added,
+      before: targetFor(block),
+      after: targetFor(added[0]),
+    });
+  }
+  // The private file stores final indices in document order. Rebuild the
+  // structure once before replaying edits or resolving any text anchors.
+  loadInsertions(items: Insertion[]) {
+    const result: Block[] = [];
+    let i = 0;
+    for (const block of this.file.blocks) {
+      result.push(block);
+      while (items[i]?.index === result.length) {
+        if (!this.canInsertAfter(block) || typeof items[i].text !== 'string')
+          throw Error('无法恢复新段落。');
+        result.push(this.identify(makeParagraph('', items[i++].text)));
+      }
+    }
+    if (i !== items.length) throw Error('新增段落位置无效。');
+    this.blocks.length = 0;
+    for (const b of result) this.blocks.push(b);
+    this.reindex();
   }
   apply(target: Target, text: string) {
     const index = this.indices.get(target.block.id);
@@ -169,43 +244,64 @@ export class Manuscript {
       this.lastEdit = undefined;
       return before;
     }
-    return this.record(
+    return this.push({
       index,
-      target,
-      targetFor(after, target.start, target.end + after.text.length - before.text.length),
-    );
+      before: target,
+      after: targetFor(after, target.start, target.end + after.text.length - before.text.length),
+    });
   }
   restore(block: Block) {
     const index = this.indices.get(block.id);
     if (index == null || this.blocks[index] !== block) throw Error('本段已变化，请重新查看改动。');
-    const original = this.file.blocks[index];
+    const original = this.original(block);
+    if (!original)
+      return this.push({
+        structural: true,
+        index,
+        removed: [block],
+        before: targetFor(block),
+        after: targetFor(this.blocks[index - 1]),
+      });
     if (original.text === block.text) {
       this.lastEdit = undefined;
       return block;
     }
-    return this.record(index, targetFor(block), targetFor(original));
+    return this.push({ index, before: targetFor(block), after: targetFor(original) });
   }
-  private record(index: number, before: Target, after: Target) {
-    const change = { index, before, after };
+  private push(change: Change) {
     this.past.push(change);
     if (this.past.length > 100) this.past.shift();
     this.future = [];
-    this.lastEdit = change;
-    return (this.blocks[index] = after.block);
+    return this.perform(change);
+  }
+  private perform(change: Change, reverse = false) {
+    const { index, structural } = change;
+    const before = reverse ? change.after : change.before;
+    const after = reverse ? change.before : change.after;
+    if (structural) {
+      const added = (reverse ? change.removed : change.added) ?? [];
+      const removed = (reverse ? change.added : change.removed) ?? [];
+      this.blocks.splice(index, removed.length, ...added);
+      for (const b of removed) this.detached.set(b.id, after.block.id);
+      for (const b of added) this.detached.delete(b.id);
+      this.reindex();
+    } else {
+      this.blocks[index] = after.block;
+    }
+    this.lastEdit = { before, after, structural };
+    return after.block;
   }
   undo() {
     const change = this.past.pop();
     if (!change) return;
     this.future.push(change);
-    this.lastEdit = { before: change.after, after: change.before };
-    return (this.blocks[change.index] = change.before.block);
+    return this.perform(change, true);
   }
   redo() {
     const change = this.future.pop();
     if (!change) return;
     this.past.push(change);
-    this.lastEdit = change;
-    return (this.blocks[change.index] = change.after.block);
+    return this.perform(change);
   }
   export(tracked = false) {
     return this.file.export(this.blocks, tracked);

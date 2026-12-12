@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.4.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.5.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -26,6 +26,14 @@ Open [the local workspace](http://127.0.0.1:4173). The server listens on loopbac
 
 For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
 
+## Start a paper and sync a project
+
+Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. Use **加段** or the plus icon after selecting a writable paragraph, or add text at the end. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
+
+Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **我的项目 → 注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
+
+Use **保存到云端** to add an existing local file. The server stores the original manuscript, edits, drafts, conversations, notes, references as extracted text, and reading position. Administrators can read this data. Sign in with the same account on both devices. Wait for **已同步** before leaving. The app reopens the last updated project on startup. Conflicts can be saved as separate copies. Use **历史版本** for manual checkpoints and restore. The server retains up to 20 previous versions. There is no live coediting or automatic merge.
+
 ## Write on a phone
 
 <p align="center">
@@ -37,8 +45,8 @@ For an offline edition, run `npm run portable` after installing dependencies. Op
 1. Select a passage and tap **编辑**. Use the arrow buttons to undo or redo typing, insert paired punctuation, and restore missing placeholders at the cursor. Tap **对照** to compare both versions.
 2. Move to the previous or next editable paragraph, or between cells in a table. Leaving the editor with **收起** or moving on retains unfinished text and the cursor in this tab. Resume with **草稿** or **续写**.
 3. Tap **应用修改** to commit one edit or **应用并继续** to commit and advance. Each applied edit has its own undo step. Text containing line breaks or incomplete placeholders can be kept as a draft.
-4. **交给 AI** previews your draft in the active conversation. Only the send button starts a request. The draft replaces the candidate for that message. Returning to writing, changing conversations or closing the assistant clears the attachment.
-5. Save a private workspace before closing or refreshing the page. Workspaces with writing drafts require version 0.4.0 or later. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
+4. **交给 AI** previews your draft in the active conversation. Sending a message sends that draft. The draft replaces the candidate for that message. Returning to writing, changing conversations or closing the assistant clears the attachment.
+5. In local mode, save a private workspace before closing or refreshing. New paragraphs and citation entries require 0.5.0 or later. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
 
 On desktop, use the focus editor button or `Shift + F2` for the same workflow.
 
@@ -50,9 +58,9 @@ On desktop, use the focus editor button or `Shift + F2` for the same workflow.
   <img src="docs/phone-review.png" width="32%" alt="Mobile suggestion review">
 </p>
 
-Use the outline to jump to a heading, adjust text size with **Aa**, then tap a paragraph. The bottom toolbar lets you edit, take notes or open the assistant. Download or share a copy with supported browsers. Move files between devices yourself. Edits and notes do not sync automatically.
+Use the outline to jump to a heading, adjust text size with **Aa**, then tap a paragraph. The bottom toolbar lets you edit, take notes or open the assistant. Download or share a copy with supported browsers. Use cloud projects or transfer a private workspace file.
 
-On a phone use a browser that can open local HTML files or host the app behind a private, authenticated HTTPS proxy. The loopback address on your laptop is local to that laptop. Set the proxy's upstream Host to `127.0.0.1:4173`. The included server has no user accounts or billing controls.
+On a phone use a browser that can open local HTML files or host the app behind a private, authenticated HTTPS proxy. The loopback address on your laptop is local to that laptop. Set the proxy's upstream Host to `127.0.0.1:4173`. Overwrite `X-Forwarded-Host` with the public host and `X-Forwarded-Proto` with `https`. Allow uploads of 30 MiB. There are no model billing controls.
 
 ## Continue an edit
 
@@ -63,7 +71,7 @@ On a phone use a browser that can open local HTML files or host the app behind a
 
 ![Compare changes with the original document](docs/changes.png)
 
-To continue on another device, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
+For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
 
 ## Work with sources
 
@@ -71,9 +79,9 @@ To continue on another device, choose **导出副本 → 保存私人工作稿**
 
 Open **文献 → 导入文献** to add one or more PDFs, DOCX files, UTF-8 text, Markdown, BibTeX or RIS files. Each manuscript has its own library. Search by filename, text or citation key, then check up to three excerpts and preview them before clicking **附到本轮**. You can clear the manuscript selection to discuss sources on their own.
 
-Only the selected excerpts (up to 1,600 UTF-16 code units each), filenames and locations accompany the next message in that conversation. Re-select excerpts after sending, even if the request fails. Earlier questions and answers may still mention those sources.
+Automatic retrieval matches the question and selection against this project's extracted text. Preview it or turn it off in the assistant. Manual picks take precedence for one request. Up to three excerpts with filenames and locations accompany the message, each up to 1,600 UTF-16 code units. The optional **让 AI 检索** action uses one additional model call with the question and selection to generate search terms. Review local matches before attaching them.
 
-Each file can be up to 20 MB. The library holds up to 5 MB of extracted data. PDFs are limited to 300 pages and need a text layer. Page numbers refer to physical pages. Check columns, character recognition and references against the source. Common BibTeX and RIS fields are searchable. Citation insertion and automatic bibliography formatting are outside the scope of this preview.
+Each file can be up to 20 MB. The library holds up to 5 MB of extracted data. PDFs are limited to 300 pages and need a text layer. Page numbers refer to physical pages. Check columns, character recognition and references against the source. Common BibTeX and RIS fields are searchable. Use **引用** to confirm bibliographic details and add a numbered citation. **引用管理** supports manual entries, an appended bibliography, TXT and BibTeX downloads. Citations and the appended list are plain text. Update the text manually after editing an entry.
 
 ## Optional model
 
@@ -87,9 +95,9 @@ PAPERALONG_API_KEY=
 
 Use **讨论** to discuss a passage and **改写** to request a proposal. Refine the proposal in a follow-up, edit it manually, or pick individual changes. Only explicit confirmation updates the manuscript.
 
-- Files are parsed in the browser. Each explicit request sends the selection, instruction, current candidate and up to four recent turns from the active conversation across selections to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
+- Files are parsed in the browser. Each regular request sends any reference excerpts along with the selection, instruction, current candidate and up to four recent turns from the active conversation across selections to the configured service. You may also preview nearby prose with **前后文**. This adds up to 600 UTF-16 code units on each side for one request only. Recognized fields and formulas are represented by numbered placeholders. Plain text can include personal information. Your provider may charge for requests.
 - Keep API keys on the server. Avoid `VITE_` variables for secrets. Do not expose an unauthenticated model proxy to the public.
-- Save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored automatically. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
+- In local mode, save a private workspace before refreshing, switching files or closing the page. Only font size and line spacing are stored locally across visits. Manuscript downloads exclude the session's reference library, private notes and AI discussion. Original comments, revisions and metadata may still be present.
 
 ## Scope
 
@@ -105,6 +113,7 @@ npm test
 npm run build
 npx playwright-core install chromium
 npm run test:browser
+npm run test:cloud
 npm run portable
 npm run test:portable
 ~~~

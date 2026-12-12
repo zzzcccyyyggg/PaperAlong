@@ -33,6 +33,7 @@ type Props = {
   size: number;
   spacing: number;
   keep: (draft: WritingDraft) => void;
+  cloudState?: string;
   close: (ask: boolean) => void;
   move: (to: Target) => void;
   commit: (text: string, next?: Target) => void;
@@ -75,7 +76,18 @@ function reveal(field: HTMLTextAreaElement) {
     field.scrollTop = Math.max(0, y - field.clientHeight * 0.45);
 }
 
-export function Writer({ target, blocks, drafts, size, spacing, keep, close, move, commit }: Props) {
+export function Writer({
+  target,
+  blocks,
+  drafts,
+  size,
+  spacing,
+  keep,
+  close,
+  move,
+  commit,
+  cloudState,
+}: Props) {
   const panel = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
@@ -145,6 +157,11 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
     return () => observer.disconnect();
   }, [target, drafts]);
 
+  function sync() {
+    const area = field.current;
+    if (cloudState && area && !composing.current && area.value.length <= MAX_SELECTION * 2)
+      keep({ target, value: area.value, start: area.selectionStart, end: area.selectionEnd });
+  }
   function remember() {
     const area = field.current!;
     histories.current.delete(block);
@@ -184,6 +201,7 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
     area.focus({ preventScroll: true });
     area.setSelectionRange(step.start, step.end);
     setValue(step.value);
+    sync();
     setProblem('');
     reveal(area);
   }
@@ -213,6 +231,7 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
     area.setSelectionRange(a + left.length, a + left.length + inner.length);
     history.record(area);
     setValue(text);
+    sync();
     reveal(area);
   }
   function compare() {
@@ -320,6 +339,7 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
           value={value}
           onSelect={(e) => {
             if (!composing.current) history.select(e.currentTarget);
+            sync();
           }}
           onCompositionStart={(e) => {
             composing.current = true;
@@ -331,10 +351,12 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
             setInIME(false);
             history.record(e.currentTarget);
             setValue(e.currentTarget.value);
+            sync();
           }}
           onChange={(e) => {
             if (!composing.current) history.record(e.currentTarget);
             setValue(e.currentTarget.value);
+            sync();
             setProblem('');
           }}
           placeholder="写下这一段…"
@@ -379,7 +401,7 @@ export function Writer({ target, blocks, drafts, size, spacing, keep, close, mov
           <ArrowUp />
           {cell ? '上一格' : '上一段'}
         </button>
-        <small>切换或收起会暂存</small>
+        <small>{cloudState || '切换或收起会暂存'}</small>
         <button disabled={!next} onClick={() => jump(next)}>
           {cell ? '下一格' : '下一段'}
           <ArrowDown />

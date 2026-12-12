@@ -14,7 +14,7 @@ import {
   TextQuote,
   X,
 } from 'lucide-react';
-import { checkCandidate, displayText, MAX_SELECTION, type Block, type Target } from '../document/model';
+import { checkCandidate, displayText, MAX_SELECTION, type Target } from '../document/model';
 import { combinePieces, suggestionPieces } from '../document/suggestions';
 import { Comparison, Dialog } from './shared';
 
@@ -22,10 +22,12 @@ import { surrounding } from '../document/context';
 import { ConversationBar } from './ConversationBar';
 import { Library } from './Library';
 import { NumberCheck } from './NumberCheck';
+import type { CitationTools } from './Citations';
+import { SearchPreview } from './SearchPreview';
+import { MAX_CLIPS } from '../workspace/references';
 import type { WritingDraft } from '../workspace/drafts';
 import { Discussions, type Mode } from '../workspace/discussions';
-type Props = {
-  target?: Target;
+type Props = CitationTools & {
   sample: boolean;
   writing?: WritingDraft;
   handoff?: { draft: WritingDraft; room: number };
@@ -33,7 +35,6 @@ type Props = {
   onWrite: (t: Target) => void;
   model?: string;
   discussions: Discussions;
-  blocks: Block[];
   onApply: (s: string) => void;
   onSetup: () => void;
   onLocate: () => void;
@@ -131,6 +132,8 @@ function Conversation({
   discussions,
   blocks,
   onApply,
+  onCite,
+  onBibliography,
   onSetup,
   onLocate,
   onReturn,
@@ -145,6 +148,7 @@ function Conversation({
   }, [handoff, attached, onDetach]);
   const timeline = discussions.timeline();
   const { clips } = discussions.current;
+  const [preview, setPreview] = useState(false);
   const [library, setLibrary] = useState<'browse' | 'preview'>();
   const active = discussions.find(target);
   const draft = useMemo(
@@ -190,8 +194,26 @@ function Conversation({
       {library && (
         <Library
           discussions={discussions}
+          blocks={blocks}
+          target={target}
+          onCite={onCite}
+          onBibliography={onBibliography}
           preview={library === 'preview'}
           close={() => setLibrary(undefined)}
+        />
+      )}
+      {preview && model && (
+        <SearchPreview
+          draft={draft}
+          close={() => setPreview(false)}
+          disable={() => {
+            discussions.setAutoSearch(false);
+            setPreview(false);
+          }}
+          manual={() => {
+            setPreview(false);
+            setLibrary('browse');
+          }}
         />
       )}
       <div className="thread" ref={list}>
@@ -364,6 +386,27 @@ function Conversation({
             <button onClick={onDetach} aria-label="移除本轮草稿">
               <X />
             </button>
+          </div>
+        )}
+        {!!model && !!discussions.library.length && !clips.length && !busy && (
+          <div className="auto-source">
+            <label>
+              <input
+                type="checkbox"
+                checked={discussions.autoSearch}
+                onChange={(e) => discussions.setAutoSearch(e.target.checked)}
+              />
+              自动检索本稿文献
+            </label>
+            {discussions.autoSearch && (
+              <button
+                aria-label="预览自动检索"
+                disabled={!input.trim()}
+                onClick={() => setPreview(true)}
+              >
+                预览 · 至多 {MAX_CLIPS} 段
+              </button>
+            )}
           </div>
         )}
         {clips.length > 0 && (

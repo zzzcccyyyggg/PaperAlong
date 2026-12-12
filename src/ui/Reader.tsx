@@ -132,6 +132,8 @@ type ReaderProps = {
   onNote: () => void;
   onClear: () => void;
   onMultiple: () => void;
+  onAppend?: () => void;
+  composing: boolean;
 };
 // Native selection handles and Copy depend on the original text node surviving
 // a drag. The CSS Highlight API can mark a subrange without splitting that node.
@@ -202,6 +204,8 @@ export function Reader({
   onNote,
   onClear,
   onMultiple,
+  onAppend,
+  composing,
 }: ReaderProps) {
   const article = useRef<HTMLElement>(null);
   const partial = !!(
@@ -305,7 +309,16 @@ export function Reader({
   return (
     <article ref={article} className="paper">
       {items}
-      <div className="paper-end">◆</div>
+      <div className="paper-end">
+        {onAppend && !editor ? (
+          <button onClick={onAppend} className="append-text">
+            <PencilLine />
+            {composing ? '继续写新段落' : '在文末添加段落'}
+          </button>
+        ) : (
+          '◆'
+        )}
+      </div>
       {active && !editor && (
         <div className="touch-tools">
           <button disabled={!!active.block.readonly} onClick={onEdit}>

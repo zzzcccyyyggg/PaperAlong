@@ -116,9 +116,9 @@ export function Records({
   useSyncExternalStore(discussions.subscribe, discussions.revision);
   const records = discussions.records;
   const groups = Map.groupBy(records, (record) => record.room);
-  const changes = book.blocks.flatMap((after, i) => {
-    const before = book.file.blocks[i];
-    return before.text === after.text ? [] : [{ after, before }];
+  const changes = book.blocks.flatMap((after) => {
+    const before = book.original(after);
+    return before?.text === after.text ? [] : [{ after, before }];
   });
   const [which, setWhich] = useState<'chat' | 'changes' | 'writing'>(() =>
     showDrafts ? 'writing' : records.some((t) => t.pending) || !changes.length ? 'chat' : 'changes',
@@ -218,7 +218,7 @@ export function Records({
         <>
           <p className="hint">与打开时的原稿比较。还原某段不会影响其他段落。</p>
           {changes.map(({ before, after }, i) => (
-            <section className="record-card" key={before.id}>
+            <section className="record-card" key={after.id}>
               <div className="record-meta">
                 <button onClick={() => locate(targetFor(after))}>
                   <LocateFixed />
@@ -226,14 +226,16 @@ export function Records({
                 </button>
                 <button onClick={() => restore(after)}>
                   <RotateCcw />
-                  还原本段
+                  {before ? '还原本段' : '移除新增段落'}
                 </button>
               </div>
               <Comparison
-                before={displayText(targetFor(before))}
+                before={before ? displayText(targetFor(before)) : ''}
                 after={displayText(targetFor(after))}
               />
-              <NumberCheck before={targetFor(before).original} after={targetFor(after).original} />
+              {before && (
+                <NumberCheck before={targetFor(before).original} after={targetFor(after).original} />
+              )}
             </section>
           ))}
         </>

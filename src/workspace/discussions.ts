@@ -1,3 +1,5 @@
+import { referenceText, type Citation } from './citations.ts';
+import { retrieve } from './retrieval.ts';
 import { MAX_CLIPS, validateLibrary, type Clip, type Reference } from './references.ts';
 import type { Context } from '../document/context.ts';
 import { MAX_SELECTION, sameTarget, translate, type Edit, type Target } from '../document/model.ts';
@@ -64,6 +66,70 @@ export class Discussion {
     this.controller = undefined;
     if (this.state.busy) this.update({ busy: false });
   }
+  private headers() {
+    return {
+      'Content-Type': 'application/json',
+      'X-PaperAlong': '1',
+      ...(this.owner.accountName
+        ? { 'X-PaperAlong-User': encodeURIComponent(this.owner.accountName) }
+        : {}),
+    };
+  }
+  autoClips() {
+    if (!this.owner.autoSearch || this.room.clips.length) return [];
+    return retrieve(this.owner.library, this.state.input, this.target?.original);
+  }
+  // The optional keyword request goes through the same account-bound proxy.
+  // No reference, writing draft or previous turn leaves the browser here.
+  async research(signal: AbortSignal, send: typeof fetch = fetch) {
+    const { owner, room, target, state } = this;
+    const { library, accountName } = owner;
+    const question = state.input.trim();
+    const check = () => {
+      signal.throwIfAborted();
+      if (
+        !question ||
+        state.busy ||
+        !owner.autoSearch ||
+        this.state !== state ||
+        owner.current !== room ||
+        room.clips.length ||
+        this.target !== target ||
+        owner.accountName !== accountName ||
+        owner.library !== library
+      )
+        throw Error('选文、对话或文献库已变化，请重新检索。');
+    };
+    check();
+    if (target && target.original.length > MAX_SELECTION)
+      throw Error('选文过长，请选择 6000 字以内的片段。');
+    const response = await send('/api/research', {
+      method: 'POST',
+      signal,
+      headers: this.headers(),
+      body: JSON.stringify({
+        mode: 'discuss',
+        text: target?.original ?? '',
+        instruction: question,
+        previous: '',
+        history: [],
+      }),
+    });
+    const data = await response.json();
+    check();
+    if (!response.ok || typeof data.query !== 'string' || !data.query.trim() || data.query.length > 300)
+      throw Error(data.error || '未获得有效的检索词。');
+    const query: string = data.query.trim();
+    const clips = retrieve(library, query);
+    return {
+      query,
+      clips,
+      attach: () => {
+        check();
+        if (clips.length) owner.setClips(clips);
+      },
+    };
+  }
   async submit(send: typeof fetch = fetch, context?: Context, writing?: string) {
     const { history, mode, input, proposal, busy } = this.state;
     const question = input.trim(),
@@ -80,7 +146,7 @@ export class Discussion {
     const order = this.owner.nextOrder();
     // Consume on send so two overlapping requests in this room cannot
     // accidentally include the same one-time attachment.
-    const clips = this.room.clips;
+    const clips = this.room.clips.length ? this.room.clips : this.autoClips();
     this.room.clips = [];
     const references = clips.map(({ source, part }) => ({
       title: source.title,
@@ -94,7 +160,7 @@ export class Discussion {
       const res = await send('/api/assist', {
         method: 'POST',
         signal: abort.signal,
-        headers: { 'Content-Type': 'application/json', 'X-PaperAlong': '1' },
+        headers: this.headers(),
         body: JSON.stringify({
           mode,
           text: target?.original ?? '',
@@ -157,6 +223,12 @@ export class Discussions {
   private readonly initial = this.rooms[0];
   current = this.initial;
   library: Reference[] = [];
+  accountName?: string;
+  autoSearch = true;
+  setAutoSearch(enabled: boolean) {
+    this.autoSearch = enabled;
+    this.emit();
+  }
   private order = 0;
 
   get hasContent() {
@@ -208,6 +280,19 @@ export class Discussions {
     const next = [source, ...this.library];
     validateLibrary(next);
     this.library = next;
+    this.emit();
+  }
+  updateCitations(source: Reference, citations: Citation[]) {
+    if (!this.library.includes(source)) throw Error('文献已移除。');
+    const manual = source.manual && citations.length && referenceText(citations[0]).slice(0, 1600);
+    const parts = manual ? [{ ...source.parts[0], text: manual }] : source.parts;
+    validateLibrary(
+      this.library.map((item) => (item === source ? { ...source, citations, parts } : item)),
+    );
+    // Keep existing pending excerpts bound to the same source and part.
+    source.citations = citations;
+    if (manual) source.parts[0].text = manual;
+    this.library = this.library.slice();
     this.emit();
   }
   removeReference(source: Reference) {

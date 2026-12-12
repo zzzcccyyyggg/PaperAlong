@@ -1,19 +1,27 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, PencilLine } from 'lucide-react';
 import { checkCandidate, displayText, MAX_SELECTION, targetFor, type Target } from '../document/model';
+import type { WritingDraft } from '../workspace/drafts';
 import { GuardInfo } from './Assistant';
 
 export type InlineEditor = {
   target: Target;
   cancel: () => void;
+  status?: string;
+  sync?: (draft: WritingDraft) => void;
   commit: (text: string) => void;
 };
 
-export function InlineEdit({ target, cancel, commit }: InlineEditor) {
+export function InlineEdit({ target, cancel, commit, sync, status }: InlineEditor) {
   const [value, setValue] = useState(target.original);
   const area = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const initial = useRef(true);
+  const composing = useRef(false);
+  function remember(field: HTMLTextAreaElement) {
+    if (sync && !composing.current && field.value.length <= MAX_SELECTION * 2)
+      sync({ target, value: field.value, start: field.selectionStart, end: field.selectionEnd });
+  }
   const { block, start, end } = target;
   const error = checkCandidate(target, value);
   const valid = !error && value !== target.original;
@@ -85,7 +93,18 @@ export function InlineEdit({ target, cancel, commit }: InlineEditor) {
           aria-label="修改文字"
           rows={1}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            composing.current = false;
+            remember(e.currentTarget);
+          }}
+          onChange={(e) => {
+            setValue(e.target.value);
+            remember(e.currentTarget);
+          }}
+          onSelect={(e) => remember(e.currentTarget)}
           maxLength={MAX_SELECTION * 2}
         />
         <GuardInfo target={target} />
@@ -95,7 +114,7 @@ export function InlineEdit({ target, cancel, commit }: InlineEditor) {
           </div>
         )}
         <div className="inline-controls">
-          <small className="not-mobile">Ctrl / ⌘ + Enter 应用</small>
+          <small className="not-mobile">{status ?? 'Ctrl / ⌘ + Enter 应用'}</small>
           <button type="button" onClick={cancel}>
             取消
           </button>

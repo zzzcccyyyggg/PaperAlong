@@ -8,6 +8,7 @@ import {
   sameTarget,
   targetFor,
   type Block,
+  type Insertion,
   type Target,
 } from '../document/model.ts';
 import { readTex } from '../document/tex.ts';
@@ -22,14 +23,19 @@ export type Session = {
   notes: Note[];
   discussions: Discussions;
   drafts?: WritingDrafts;
+  composition?: { index: number; value: string };
   selection?: Target;
   place?: Place;
 };
 type Anchor = { index: number; quote: string } & (
-  { archived: true } | { archived: false; start: number; end: number }
+  | { archived: true }
+  | { archived: false; start: number; end: number }
 );
 type SavedSession = {
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
+  insertions?: Insertion[];
+  composition?: Session['composition'];
+  autoSearch?: boolean;
   drafts?: (Omit<WritingDraft, 'target'> & { anchor: Anchor })[];
   rooms?: string[];
   activeRoom?: number;
@@ -58,6 +64,15 @@ function requireValid(value: unknown): asserts value {
 const isText = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
 const isMode = (m: string) => m === 'discuss' || m === 'revise';
 const isIndex = (i: number, blocks: Block[]) => Number.isSafeInteger(i) && i >= 0 && i < blocks.length;
+function validateComposition({ index, value }: NonNullable<Session['composition']>, book: Manuscript) {
+  requireValid(
+    isIndex(index, book.blocks) &&
+      book.canInsertAfter(book.blocks[index]) &&
+      isText(value, 32000) &&
+      value.length,
+  );
+}
+
 export function isPackage(name: string) {
   return /\.paperalong$/i.test(name);
 }
@@ -105,7 +120,7 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       new TextDecoder('utf-8', { fatal: true }).decode(files['workspace.json']),
     );
     requireValid(
-      (m.version === 1 || m.version === 2 || m.version === 3) &&
+      (m.version === 1 || m.version === 2 || m.version === 3 || m.version === 4) &&
         isText(m.name, 512) &&
         !/[/\\\x00-\x1f]/u.test(m.name),
     );
@@ -115,9 +130,20 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
     );
     const book = await readOriginal(m.name, files[source]);
     const { blocks } = book;
+    requireValid(m.insertions === undefined || (m.version === 4 && Array.isArray(m.insertions)));
+    if (m.insertions) book.loadInsertions(m.insertions);
+    if (m.composition !== undefined) {
+      requireValid(m.version === 4);
+      validateComposition(m.composition, book);
+    }
     const changed = new Set<number>();
     for (const { index, before, after } of m.edits) {
-      requireValid(isIndex(index, blocks) && !changed.has(index) && typeof after === 'string');
+      requireValid(
+        isIndex(index, blocks) &&
+          book.original(blocks[index]) &&
+          !changed.has(index) &&
+          typeof after === 'string',
+      );
       changed.add(index);
       const t = targetFor(blocks[index]);
       requireValid(t.original === before);
@@ -188,6 +214,9 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       validateLibrary(m.library);
       requireValid(new Set(m.library.map((r) => r.title)).size === m.library.length);
       discussions.library = m.library;
+      requireValid(m.autoSearch === undefined || typeof m.autoSearch === 'boolean');
+      // Older workspaces only allowed explicitly attached excerpts.
+      discussions.autoSearch = m.autoSearch ?? !m.library.length;
       m.rooms.forEach((name, i) => {
         requireValid(isText(name, 64) && name.trim());
         if (!i) discussions.rename(discussions.current, name);
@@ -247,7 +276,7 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       });
     }
     discussions.select(discussions.rooms[active]);
-    return { book, discussions, notes, drafts, selection, place: m.place };
+    return { book, discussions, notes, drafts, selection, composition: m.composition, place: m.place };
   } catch {
     throw Error(invalid);
   }
@@ -259,19 +288,26 @@ export function saveSession({
   discussions,
   drafts,
   selection,
+  composition,
   place,
 }: Session): Uint8Array {
+  if (composition !== undefined) validateComposition(composition, book);
   const indices = new Map(book.blocks.map((b, i) => [b.id, i]));
   function anchor(t: Target): Anchor {
-    const index = indices.get(t.block.id)!;
+    const index = indices.get(book.get(t.block.id).id)!;
     const quote = displayText(t);
     return book.blocks[index] === t.block
       ? { index, quote, archived: false, start: t.start, end: t.end }
       : { index, quote, archived: true };
   }
   const { file } = book;
+  const insertions: Insertion[] = [];
   const edits = book.blocks.flatMap((b, index) => {
-    const original = file.blocks[index];
+    const original = book.original(b);
+    if (!original) {
+      insertions.push({ index, text: b.text });
+      return [];
+    }
     if (b.text === original.text) return [];
     const before = targetFor(original).original,
       after = targetFor(b).original;
@@ -280,9 +316,18 @@ export function saveSession({
     return [{ index, before, after }];
   });
   const data: SavedSession = {
-    // Clients which only know v2 would silently discard new drafts on save.
-    // Keep files without writing drafts compatible with those readers.
-    version: drafts?.items.length ? 3 : 2,
+    // Use the oldest compatible format. An older client must never
+    // silently drop inserted text, in-progress writing or citation metadata.
+    version:
+      insertions.length || composition || discussions.library.some((r) => r.citations?.length)
+        ? 4
+        : drafts?.items.length
+          ? 3
+          : 2,
+    insertions: insertions.length ? insertions : undefined,
+    composition,
+    autoSearch:
+      discussions.library.length || !discussions.autoSearch ? discussions.autoSearch : undefined,
     drafts: drafts?.items.length
       ? drafts.items.map(({ target, value, start, end }) => ({
           anchor: anchor(target),
@@ -296,8 +341,12 @@ export function saveSession({
     library: discussions.library,
     name: file.name.replace(/[/\\\x00-\x1f]/gu, '_'),
     edits,
-    place,
-    selection: selection ? anchor(selection) : undefined,
+    place:
+      place && place.index >= book.blocks.length
+        ? { index: book.blocks.length - 1, fraction: 0 }
+        : place,
+    selection:
+      selection && book.get(selection.block.id) === selection.block ? anchor(selection) : undefined,
     notes: notes.map((n) => ({ anchor: anchor(n.target), body: n.body })),
     chats: discussions.records.map((entry) => {
       const t = entry.target;

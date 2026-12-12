@@ -1,0 +1,141 @@
+.auto-source,
+.auto-source label,
+.library-auto,
+.citation-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.auto-source,
+.citation-top {
+  justify-content: space-between;
+}
+.auto-source {
+  min-height: 32px;
+  margin-bottom: 5px;
+  color: var(--green);
+  font-size: 12px;
+}
+.auto-source button {
+  padding: 7px 3px;
+}
+.library-auto {
+  display: inline-flex;
+  color: var(--green);
+  margin-right: 10px;
+}
+.auto-source label,
+.library-auto,
+.part > label {
+  cursor: pointer;
+}
+.auto-source input,
+.library-auto input {
+  accent-color: var(--green);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.matched-part {
+  margin-top: 16px;
+}
+.matched-part p {
+  white-space: pre-wrap;
+  max-height: 206px;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.part .cite-part {
+  display: block;
+  margin: 5px 0 -3px auto;
+  padding: 5px 10px;
+  font-size: 13px;
+  color: var(--green);
+  background: var(--faint);
+}
+.citation-panel {
+  overflow-wrap: anywhere;
+}
+.citation-panel label {
+  display: block;
+  color: var(--muted);
+  margin-top: 10px;
+  font-size: 13px;
+}
+.citation-panel input {
+  border: 1px solid #d5ded9;
+  color: var(--ink);
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 16px;
+  width: 100%;
+  line-height: 1.5;
+}
+.citation-top {
+  margin-bottom: 15px;
+}
+.citation-panel .citation-preview {
+  border-left: 3px solid #a6c2b7;
+  background: var(--faint);
+  padding: 8px 12px;
+  margin: 16px 0 10px;
+}
+.citation-list {
+  margin: 12px 0;
+}
+.citation-list button {
+  text-align: left;
+  white-space: normal;
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  line-height: 1.6;
+  padding: 12px 8px;
+  border-top: 1px solid var(--line);
+}
+.citation-panel .dialog-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.citation-delete {
+  color: #a04130;
+  margin-right: auto;
+}
+@media (max-width: 430px) {
+  .library-tools {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .library-tools button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .library-tools button svg.lucide {
+    display: none;
+  }
+  .citation-panel .dialog-actions button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 360px) {
+  .auto-source {
+    font-size: 11px;
+  }
+  .auto-source label {
+    gap: 4px;
+  }
+}
+.ai-research {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px;
+  margin-bottom: 15px;
+  background: var(--faint);
+  border-radius: 10px;
+}
+.ai-research span {
+  flex: 1 1 180px;
+}

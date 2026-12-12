@@ -16,6 +16,10 @@ import {
   ChevronRight,
   Download,
   FileText,
+  Cloud,
+  CloudCheck,
+  CloudAlert,
+  FilePlus2,
   FolderOpen,
   Highlighter,
   History,
@@ -65,8 +69,24 @@ import { MobileViewport } from './ui/MobileViewport';
 import { Writer } from './ui/Writer';
 import { WritingDrafts, type WritingDraft } from './workspace/drafts';
 
+import { account, getProject, listProjects, type Account, type Binding } from './workspace/projects';
+import { Projects, type OpenDocument } from './ui/Projects';
+import { useCloud, labels } from './ui/useCloud';
+import { NewPaper, AddText } from './ui/Compose';
+import './ui/projects.css';
+
 type Panel = 'assistant' | 'notes' | 'records';
-type Modal = 'writer' | 'edit' | 'export' | 'settings' | 'preferences' | 'note' | null;
+type Modal =
+  | 'projects'
+  | 'new'
+  | 'insert'
+  | 'writer'
+  | 'edit'
+  | 'export'
+  | 'settings'
+  | 'preferences'
+  | 'note'
+  | null;
 
 const sampleName = '城市绿荫与夏季步行舒适度.docx';
 const isMobile = () => matchMedia('(max-width: 850px)').matches;
@@ -82,14 +102,30 @@ function readPreference(key: string, fallback: number, min: number, max: number)
 }
 
 function App() {
-  const [doc, setDoc] = useState<{ session: Session; restored: boolean; demo: boolean; key: number }>();
+  const [doc, setDoc] = useState<{
+    session: Session;
+    restored: boolean;
+    demo: boolean;
+    key: number;
+    binding?: Binding;
+    fresh?: boolean;
+  }>();
+  const [profile, setProfile] = useState<Account>({ enabled: false, user: null, registration: false });
+  const beforeSwitch = useRef<() => Promise<boolean>>(async () => true);
   const [loading, setLoading] = useState('');
   const [error, showError] = useState('');
   const [model, setModel] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const serial = useRef(0);
   const pending = useRef<() => boolean>(() => false);
-  const discarded = useCallback(() => Boolean(doc?.session.book.dirty || pending.current()), [doc]);
+  const discarded = useCallback(() => pending.current(), []);
+  const show: OpenDocument = (session, binding, fresh = false) => {
+    pending.current = () => false;
+    beforeSwitch.current = async () => true;
+    setLoading('');
+    showError('');
+    setDoc({ session, binding, fresh, demo: false, restored: !fresh, key: ++serial.current });
+  };
   useEffect(() => {
     function warn(e: BeforeUnloadEvent) {
       if (discarded()) {
@@ -100,12 +136,34 @@ function App() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [discarded]);
-  async function load(file?: File) {
-    if (discarded() && !confirm('当前文稿有尚未保存的修改、草稿、笔记或讨论。仍要切换吗？')) return;
+  async function load(file?: File, reset = false, boot = false) {
+    if (!reset && !(await beforeSwitch.current())) return;
+    if (reset) setDoc(undefined);
     const key = ++serial.current;
     setLoading(file ? '正在打开论文…' : '正在打开示例稿…');
     showError('');
     try {
+      if (boot && location.protocol !== 'file:') {
+        let signed = false;
+        try {
+          const a = await account();
+          signed = !!a.user;
+          setProfile(a);
+          if (a.user && key === serial.current) {
+            const owner = a.user.username;
+            const { projects } = await listProjects(owner);
+            if (projects.length) {
+              setLoading('正在恢复最近的项目…');
+              const data = await getProject(owner, projects[0]);
+              if (key === serial.current) show(data.session, data.binding);
+              return;
+            }
+          }
+        } catch {
+          // Older self-hosted builds and static hosts have no account API.
+          if (key === serial.current && signed) showError('项目未能打开，请在「我的项目」里重试。');
+        }
+      }
       if (file) checkFile(file.name, file.size);
       const name = file?.name ?? sampleName;
       const data = file
@@ -126,7 +184,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void load();
+    void load(undefined, false, true);
     if (location.protocol !== 'file:')
       void fetch('/api/status')
         .then((r) => r.json())
@@ -143,7 +201,7 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         const f = e.dataTransfer.files[0];
-        if (f) void load(f);
+        if (f && !document.querySelector('dialog[open]')) void load(f);
       }}
     >
       <MobileViewport />
@@ -165,7 +223,14 @@ function App() {
           session={doc.session}
           restored={doc.restored}
           demo={doc.demo}
-          model={model}
+          model={profile.enabled && !profile.user ? '' : model}
+          profile={profile}
+          setProfile={setProfile}
+          initial={doc.binding}
+          fresh={!!doc.fresh}
+          show={show}
+          beforeSwitch={beforeSwitch}
+          reset={() => void load(undefined, true)}
           open={() => fileInput.current?.click()}
           sample={() => void load()}
           pending={pending}
@@ -204,7 +269,21 @@ function Workspace({
   open,
   sample,
   pending,
+  beforeSwitch,
+  profile,
+  setProfile,
+  initial,
+  show,
+  reset,
+  fresh,
 }: {
+  beforeSwitch: { current: () => Promise<boolean> };
+  profile: Account;
+  setProfile: (value: Account) => void;
+  initial?: Binding;
+  fresh: boolean;
+  show: OpenDocument;
+  reset: () => void;
   session: Session;
   restored: boolean;
   demo: boolean;
@@ -228,7 +307,17 @@ function Workspace({
   useEffect(() => {
     if (!right || tab !== 'assistant') setHandoff(undefined);
   }, [right, tab]);
-  const [modal, setModal] = useState<Modal>(null);
+  const [modal, setModal] = useState<Modal>(fresh && book.blocks.length === 1 ? 'insert' : null);
+  const [composition, setComposition] = useState(() =>
+    session.composition
+      ? {
+          id: book.blocks[session.composition.index].id,
+          value: session.composition.value,
+        }
+      : undefined,
+  );
+  const [insertAt, setInsertAt] = useState(book.blocks.at(-1)!.id);
+  const unexported = useRef(fresh && !initial);
   const [note, setNote] = useState('');
   const [notes, setNotes] = useState<Note[]>(session.notes);
   const [preview, setPreview] = useState<Uint8Array>();
@@ -245,7 +334,9 @@ function Workspace({
   const [saving, setSaving] = useState(false);
   const [outline, setOutline] = useState('');
   const [problem, setProblem] = useState('');
-  const [message, setMessage] = useState(restored ? '已恢复工作稿和阅读位置' : '');
+  const [message, setMessage] = useState(
+    restored ? (initial ? '已恢复云端项目' : '已恢复工作稿和阅读位置') : '',
+  );
   const scroll = useRef<HTMLDivElement>(null);
   const place = useRef(session.place);
   const snapshot = useRef({
@@ -253,6 +344,7 @@ function Workspace({
     revision: discussions.revision(),
     drafts: drafts.revision,
     hadRecords: discussions.hasContent,
+    composition,
   });
   useLayoutEffect(() => {
     if (!preview && scroll.current) restorePlace(scroll.current, place.current);
@@ -261,6 +353,57 @@ function Workspace({
     if (scroll.current) place.current = readingPlace(scroll.current);
   }
   useEffect(() => () => discussions.dispose(), [discussions]);
+  useLayoutEffect(() => {
+    discussions.accountName = initial?.owner ?? profile.user?.username;
+  }, [discussions, profile.user, initial]);
+  function capture(): Session {
+    remember();
+    const append = composition?.value
+      ? { index: book.blocks.indexOf(book.get(composition.id)), value: composition.value }
+      : undefined;
+    return { book, notes, selection, discussions, drafts, place: place.current, composition: append };
+  }
+  const queue = useCloud(initial, capture, (user) => setProfile({ ...profile, user }));
+  const state = queue?.state;
+  const status = state ? labels[state.phase] : undefined;
+  const warning = state && ['failed', 'changed', 'conflict'].includes(state.phase);
+  const previous = useRef({ version, selection, notes, drafts: drafts.revision, composition });
+  useLayoutEffect(() => {
+    if (!queue) return;
+    const last = previous.current;
+    if (
+      last.version !== version ||
+      last.selection !== selection ||
+      last.notes !== notes ||
+      last.drafts !== drafts.revision ||
+      last.composition !== composition
+    )
+      queue.change();
+    previous.current = { version, selection, notes, drafts: drafts.revision, composition };
+  }, [version, selection, notes, drafts.revision, composition, queue]);
+  useLayoutEffect(() => queue && discussions.subscribe(queue.change), [discussions, queue]);
+  useLayoutEffect(() => {
+    const area = scroll.current;
+    if (!area || !queue) return;
+    let moved = false;
+    const gesture = () => {
+      moved = true;
+    };
+    const reading = () => {
+      if (moved) {
+        queue.change();
+        moved = false;
+      }
+    };
+    area.addEventListener('wheel', gesture, { passive: true });
+    area.addEventListener('touchmove', gesture, { passive: true });
+    area.addEventListener('scroll', reading);
+    return () => {
+      area.removeEventListener('wheel', gesture);
+      area.removeEventListener('touchmove', gesture);
+      area.removeEventListener('scroll', reading);
+    };
+  }, [preview, queue]);
   const isWord = book.file.format === 'docx';
   const name = book.file.name;
   const title = name.replace(/\.[^.]+$/, '');
@@ -298,19 +441,42 @@ function Workspace({
     const id = setTimeout(() => setMessage(''), 2600);
     return () => clearTimeout(id);
   }, [message]);
-  useEffect(() => {
-    pending.current = () =>
+  function unsaved() {
+    if (queue) return queue.unsaved || modal === 'note';
+    return (
+      book.dirty ||
+      unexported.current ||
       modal === 'writer' ||
+      composition !== snapshot.current.composition ||
       drafts.revision !== snapshot.current.drafts ||
       modal === 'note' ||
       modal === 'edit' ||
       (notes !== snapshot.current.notes && (notes.length > 0 || snapshot.current.notes.length > 0)) ||
       (discussions.revision() !== snapshot.current.revision &&
-        (discussions.hasContent || snapshot.current.hadRecords));
+        (discussions.hasContent || snapshot.current.hadRecords))
+    );
+  }
+  async function prepare() {
+    if (discussions.records.some((r) => r.data.busy))
+      throw Error('助手仍在生成回答，请等待完成或停止生成。');
+    if (queue) await queue.flush();
+    return !unsaved() || confirm('当前文稿有尚未保存的修改、草稿、笔记或讨论。仍要切换吗？');
+  }
+  useLayoutEffect(() => {
+    pending.current = unsaved;
+    beforeSwitch.current = async () => {
+      try {
+        return await prepare();
+      } catch (e) {
+        setProblem(errorText(e));
+        return false;
+      }
+    };
     return () => {
       pending.current = () => false;
+      beforeSwitch.current = async () => true;
     };
-  }, [pending, notes, modal, discussions, drafts]);
+  });
   useEffect(() => {
     const area = scroll.current;
     if (!area || preview) return;
@@ -359,6 +525,11 @@ function Workspace({
   function locateNote(n: Note) {
     const b = book.get(n.id);
     go(b.id, true);
+    if (b.id !== n.id) {
+      select(targetFor(b));
+      setMessage('原段落已移除，已定位到相邻段落');
+      return;
+    }
     if (n.target.block === b) {
       select(n.target);
       return;
@@ -387,7 +558,7 @@ function Workspace({
       return;
     }
     window.getSelection()?.removeAllRanges();
-    if (focus || isMobile() || writing) write(selection);
+    if ((queue && current?.cell) || focus || isMobile() || writing) write(selection);
     else setModal('edit');
   }
   function write(t: Target) {
@@ -402,6 +573,13 @@ function Workspace({
     if (isMobile()) setRight(false);
     setModal('writer');
   }
+  function cancelInline() {
+    if (queue && selection) {
+      drafts.remove(selection);
+      refreshDrafts(drafts.revision);
+    }
+    setModal(null);
+  }
   function keepDraft(draft: WritingDraft) {
     if (draft.value === draft.target.original) drafts.remove(draft.target);
     else drafts.save(draft);
@@ -415,7 +593,8 @@ function Workspace({
     if (ask) {
       setHandoff(kept ? { draft: kept, room: discussions.current.id } : undefined);
       side();
-    } else if (kept) setMessage('草稿已暂存，导出私人工作稿可保留');
+    } else if (kept)
+      setMessage(queue ? '已保留草稿，自动同步到项目' : '草稿已暂存，导出私人工作稿可保留');
   }
   function commitWriting(text: string, next?: Target) {
     if (!selection) return;
@@ -433,16 +612,18 @@ function Workspace({
   function afterChange(accepted = false, keepSide = false, next?: Target) {
     const edit = book.lastEdit;
     if (!edit) return;
-    discussions.changed(edit, accepted);
-    drafts.changed(edit);
     setHandoff(undefined);
-    setNotes((list) => {
-      const next = list.map((n) => {
-        const moved = translate(n.target, edit);
-        return moved === n.target ? n : { ...n, target: moved };
+    if (!edit.structural) {
+      discussions.changed(edit, accepted);
+      drafts.changed(edit);
+      setNotes((list) => {
+        const next = list.map((n) => {
+          const moved = translate(n.target, edit);
+          return moved === n.target ? n : { ...n, target: moved };
+        });
+        return next.every((n, i) => n === list[i]) ? list : next;
       });
-      return next.every((n, i) => n === list[i]) ? list : next;
-    });
+    }
     setSelection(next ?? edit.after);
     setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
@@ -453,11 +634,45 @@ function Workspace({
     if (!selection) return;
     try {
       book.apply(selection, text);
+      if (queue && inlineEditing) drafts.remove(selection);
       afterChange(accepted);
       setMessage('修改已应用，可撤销');
     } catch (e) {
       setProblem(errorText(e));
     }
+  }
+  const lastWritable = () => book.blocks.findLast((b) => book.canInsertAfter(b));
+  function startInsertion(end = false) {
+    const block = composition ? book.get(composition.id) : end || !current ? lastWritable() : current;
+    if (!block || !book.canInsertAfter(block)) {
+      setProblem('请选择可编辑的正文段落，在该段后添加新内容。');
+      return;
+    }
+    setInsertAt(block.id);
+    setModal('insert');
+  }
+  function insertText(again: boolean) {
+    if (!composition) return;
+    const at = book.get(insertAt);
+    const index = book.blocks.indexOf(at);
+    const n = book.blocks.length;
+    book.insertAfter(at, composition.value);
+    const last = book.blocks[index + book.blocks.length - n];
+    setComposition(undefined);
+    afterChange();
+    setSelection(targetFor(last));
+    go(last.id, 'nearest');
+    if (again) {
+      setInsertAt(last.id);
+      setModal('insert');
+    } else setMessage('已添加到正文，可撤销');
+  }
+  function bibliography(lines: string[]) {
+    const at = lastWritable();
+    if (!at) throw Error('未找到可插入的位置，请先复制参考文献。');
+    book.insertAfter(at, lines.join('\n'));
+    afterChange();
+    setMessage('已在最后一个可编辑段落后添加参考文献');
   }
   function restore(block: Block) {
     try {
@@ -493,6 +708,7 @@ function Workspace({
         Uint8Array.from(data).buffer,
         title + (tracked ? '_修订版' : '_副本') + '.' + book.file.format,
       );
+      unexported.current = false;
       book.markSaved();
       setModal(null);
       setMessage('已发起下载，原文件未覆盖');
@@ -501,14 +717,16 @@ function Workspace({
   function savePrivateCopy() {
     try {
       remember();
-      const data = saveSession({ book, notes, selection, discussions, drafts, place: place.current });
+      const data = saveSession(capture());
       download(Uint8Array.from(data).buffer, title + '.paperalong');
       snapshot.current = {
         notes,
         revision: discussions.revision(),
         drafts: drafts.revision,
         hadRecords: discussions.hasContent,
+        composition,
       };
+      unexported.current = false;
       book.markSaved();
       setModal(null);
       setMessage('已发起工作稿下载，请妥善保管');
@@ -535,7 +753,7 @@ function Workspace({
       )
         return;
       if (inlineEditing) {
-        if (e.key === 'Escape') setModal(null);
+        if (e.key === 'Escape') cancelInline();
         return;
       }
       if (e.key === 'F2' && selection && !preview) {
@@ -593,16 +811,36 @@ function Workspace({
         </button>
         <div className="file-name">
           <span className={'file-icon' + (isWord ? '' : ' tex')}>{isWord ? 'W' : 'T'}</span>
-          <strong title={name}>{name}</strong>
+          <strong title={name}>{queue?.project.name ?? name}</strong>
           {demo && <span className="file-tag">示例稿</span>}
-          {restored && <span className="file-tag">工作稿</span>}
-          {(book.dirty || drafts.revision !== snapshot.current.drafts) && (
-            <span title="有尚未导出的修改" className="unsaved">
-              ●
-            </span>
-          )}
+          {restored && !queue && <span className="file-tag">工作稿</span>}
+          {!queue &&
+            (book.dirty ||
+              unexported.current ||
+              composition !== snapshot.current.composition ||
+              drafts.revision !== snapshot.current.drafts) && (
+              <span title="有尚未导出的修改" className="unsaved">
+                ●
+              </span>
+            )}
         </div>
         <div className="top-actions">
+          {profile.enabled && (
+            <button
+              aria-label="我的项目"
+              title={status || '我的项目'}
+              className={'cloud-trigger ' + (warning ? 'warned' : queue ? 'connected' : '')}
+              onClick={() => setModal('projects')}
+            >
+              {warning ? <CloudAlert /> : state?.phase === 'clean' ? <CloudCheck /> : <Cloud />}
+              <span>{status ?? '我的项目'}</span>
+              {queue && <small>{status}</small>}
+            </button>
+          )}
+          <button aria-label="新建论文" title="新建论文" onClick={() => setModal('new')}>
+            <FilePlus2 />
+            <span>新建</span>
+          </button>
           <button onClick={open} title="打开论文或工作稿 (Ctrl+O)" aria-label="打开论文">
             <FolderOpen />
             <span>打开论文</span>
@@ -676,9 +914,20 @@ function Workspace({
             <Settings2 />
             模型与隐私
           </button>
+          {profile.enabled && (
+            <button
+              onClick={() => {
+                setModal('projects');
+                if (innerWidth <= 1090) setLeft(false);
+              }}
+            >
+              <Cloud />
+              {profile.user ? '我的云端项目' : '登录项目空间'}
+            </button>
+          )}
           <div className="local">
             <LockKeyhole />
-            原文件留在本机
+            {queue ? '项目保存在云端' : '原文件留在本机'}
           </div>
         </div>
       </nav>
@@ -708,6 +957,15 @@ function Workspace({
           <div className="tools">
             {!preview && (
               <>
+                <button
+                  className={'add-paragraph' + (composition ? ' pending-text' : '')}
+                  aria-label={composition ? '续写新段落' : '新增段落'}
+                  title={composition ? '继续未完成的新段落' : '在所选段落后添加，未选中时加到文末'}
+                  onClick={() => startInsertion()}
+                >
+                  <Plus />
+                  <span>{composition ? '续写新段' : '加段'}</span>
+                </button>
                 {drafts.items.length > 0 && (
                   <button
                     className="draft-hub"
@@ -777,7 +1035,13 @@ function Workspace({
               blocks={book.blocks}
               editor={
                 inlineEditing && selection
-                  ? { target: selection, commit: apply, cancel: () => setModal(null) }
+                  ? {
+                      target: selection,
+                      commit: apply,
+                      cancel: cancelInline,
+                      sync: queue ? keepDraft : undefined,
+                      status,
+                    }
                   : undefined
               }
               active={selection}
@@ -789,12 +1053,14 @@ function Workspace({
               onAsk={() => side()}
               onClear={() => select()}
               onMultiple={multiple}
+              onAppend={lastWritable() ? () => startInsertion(true) : undefined}
+              composing={!!composition}
             />
           </div>
         )}
         <div className="statusline">
           <span>{chars.toLocaleString('zh-CN')} 字</span>
-          <span>{book.dirty ? '有未导出的修改' : '保留原件'}</span>
+          <span>{status ?? (book.dirty ? '有未导出的修改' : '保留原件')}</span>
           <span>
             {preview
               ? '只读预览'
@@ -838,7 +1104,9 @@ function Workspace({
             sample={sampleProposal}
             discussions={discussions}
             blocks={book.blocks}
-            onSetup={() => setModal('settings')}
+            onSetup={() => setModal(profile.enabled && !profile.user ? 'projects' : 'settings')}
+            onCite={(value) => apply(value)}
+            onBibliography={bibliography}
             onReturn={(t) => locateRecord(t, true)}
             onLocate={() => current && go(current.id, true)}
             onClear={() => select()}
@@ -910,6 +1178,36 @@ function Workspace({
           </section>
         )}
       </aside>
+      {modal === 'projects' && (
+        <Projects
+          account={profile}
+          setAccount={setProfile}
+          queue={queue}
+          prepare={prepare}
+          capture={capture}
+          open={show}
+          local={() => {
+            setModal(null);
+            open();
+          }}
+          create={() => setModal('new')}
+          reset={reset}
+          close={() => setModal(null)}
+        />
+      )}
+      {modal === 'new' && (
+        <NewPaper user={profile.user} prepare={prepare} open={show} close={() => setModal(null)} />
+      )}
+      {modal === 'insert' && (
+        <AddText
+          block={book.get(insertAt)}
+          value={composition?.value ?? ''}
+          change={(value) => setComposition(value ? { id: insertAt, value } : undefined)}
+          close={() => setModal(null)}
+          insert={insertText}
+          status={status}
+        />
+      )}
       {modal === 'writer' && selection && (
         <Writer
           target={selection}
@@ -918,6 +1216,7 @@ function Workspace({
           size={size}
           spacing={spacing}
           keep={keepDraft}
+          cloudState={status}
           close={finishWriting}
           move={(t) => setSelection(t)}
           commit={commitWriting}
@@ -1020,11 +1319,16 @@ function Workspace({
           <div className="edit-body">
             {model ? (
               <p>
-                当前模型为 <b>{model}</b>。只在你点击发送时请求模型服务。
+                当前模型为 <b>{model}</b>。点击发送或「让 AI 检索」时请求模型服务。
               </p>
             ) : (
               <>
-                <p>当前为本地模式。可以直接改稿、写笔记或手写建议。示例稿自带一条预设建议。</p>
+                <p>
+                  {profile.enabled && !profile.user
+                    ? '登录后可使用服务器配置的模型。'
+                    : '尚未连接模型。'}
+                  可直接改稿、写笔记或手写建议。
+                </p>
                 <p>
                   {location.protocol === 'file:'
                     ? '这是离线单文件版，已禁用联网。要连接 AI，请使用完整服务版。'
@@ -1033,10 +1337,18 @@ function Workspace({
               </>
             )}
             <p>
-              原文件在浏览器处理。点击发送会提交本次选文、要求、当前候选和所选对话最近四轮问答。附上写作草稿时，本轮用这份草稿作为候选。仅本轮附上的前后文、文献摘录及其文件名和位置会一同发送。识别出的公式与引用以标记代替。
+              原稿在浏览器处理。点击发送会提交本次选文、要求、当前候选、勾选的前后文和所选对话最近四轮问答。附上写作草稿时，本轮用这份草稿作为候选。识别出的公式与引用以标记代替。
             </p>
             <p>
-              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留写作草稿、笔记、对话、文献文本与阅读位置，可在导出时保存私人工作稿。
+              开启自动检索时，会根据问题和选文匹配当前稿的文献，最多随本次发送 3
+              段摘录及其文件名和位置。手动勾选时只发所选片段。可在助手中预览或关闭自动检索。点「让 AI
+              检索」会另调用一次模型，用问题和选文生成检索词。
+            </p>
+            <p>
+              字号与行距保存在本机。
+              {queue
+                ? '当前项目的原稿、改动、草稿、笔记、对话、文献文本和阅读位置自动同步到服务器，服务管理员可以读取。退出前请确认已同步。'
+                : '当前稿仅在本机处理。退出、刷新或切换文稿前，请保存私人工作稿。'}
             </p>
             {!demo && (
               <button className="outline-btn" onClick={sample}>
@@ -1127,6 +1439,12 @@ function Workspace({
         <Dialog title="无法完成操作" close={() => setProblem('')}>
           <div className="edit-body">{problem}</div>
         </Dialog>
+      )}
+      {warning && !modal && (
+        <button className="sync-warning" onClick={() => setModal('projects')}>
+          <CloudAlert />
+          {status} · 查看项目
+        </button>
       )}
       {message && (
         <div role="status" className="toast">

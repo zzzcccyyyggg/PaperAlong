@@ -6,6 +6,10 @@ import {
   projectOmmlAtom,
   storyParagraphs,
   writeOoxmlPackage,
+  readOoxmlPart,
+  replaceChildren,
+  withPart,
+  WML_NAMESPACE_URI,
   type OoxmlElement,
   type OoxmlNode,
   type OoxmlParagraphNode,
@@ -222,6 +226,7 @@ function readBody(part: OoxmlPart, protectedDoc: boolean, pictures: Pictures) {
   function add(p: OoxmlParagraphNode, cell?: Block['cell'], nested = false) {
     const b = project(p, part, comments, fields, pictures);
     if (protectedDoc || nested) b.readonly = readOnly;
+    if (comments.size) b.noInsert = true;
     if (cell) {
       b.cell = cell;
       b.kind = 'cell';
@@ -321,6 +326,117 @@ function protectedContent(part: OoxmlPart) {
   return values;
 }
 
+export async function createWord(name: string, paragraphs: string[]): Promise<DocumentFile> {
+  const { blankDocumentBytes } = await import('@docx-editor.dev/core/automation');
+  const template = openHeadlessDocument(blankDocumentBytes());
+  if (!template.ok) throw Error('无法打开空白 Word 模板。');
+  const store = new TreeDocumentStore(template.view.currentPackage());
+  const body = () => child(store.part.root, 'body')!;
+  const created = store.transact((ctx) => {
+    ctx.apply({ op: 'replaceStoryBlocks', storyRootId: body().id, paragraphs });
+  });
+  if (!created.ok) throw Error('无法创建 Word 文稿。');
+  const title = store.transact((ctx) => {
+    ctx.apply({
+      op: 'setParagraphProperties',
+      paragraphId: body().children[0].id,
+      properties: [{ localName: 'pStyle', attributes: { val: 'Title' } }],
+    });
+  });
+  if (!title.ok) throw Error('无法设置 Word 标题。');
+  const file = readWord(name, writeOoxmlPackage(store.package));
+  if (file.blocks.length !== paragraphs.length || file.blocks.some((b, i) => b.text !== paragraphs[i]))
+    throw Error('新建文稿未通过正文检查。');
+  return file;
+}
+
+// Create fresh body paragraphs instead of cloning a section break, title style,
+// field or comment from the anchor. The generated XML has no user input.
+// Let the editor allocate native revision IDs for both text and paragraph marks.
+function addParagraphs(
+  pkg: OoxmlPackage,
+  current: Block[],
+  originals: Map<string, WordBlock>,
+  revision?: { author: string; date: string },
+) {
+  const part = pkg.parts.get(pkg.mainDocumentPart)!;
+  const body = child(part.root, 'body')!;
+  const count = current.length - originals.size;
+  const empty = readOoxmlPart(
+    '<w:body xmlns:w="' +
+      WML_NAMESPACE_URI +
+      '">' +
+      ('<w:p xmlns:w="' + WML_NAMESPACE_URI + '"/>').repeat(count) +
+      '</w:body>',
+    { name: '/paperalong-insert.xml', contentType: part.contentType },
+  );
+  if (!empty.ok) throw Error('无法创建新段落。');
+  const children: OoxmlNode[] = [];
+  const inserts: { mark: string; paragraphId: string; text: string; restoreStyle?: string }[] = [];
+  const positions = new Map(current.map((block, i) => [block.id, i]));
+  for (const [position, item] of body.children.entries()) {
+    children.push(item);
+    const index = positions.get(item.id);
+    if (index === undefined) continue;
+    // Rejecting a break merges into the paragraph on its right. Preserve
+    // custom styles and sections by leaving those original marks alone.
+    const props = child(item, 'pPr');
+    const styled = props && elements(props).length > 0;
+    // At the end, tracking the final mark alone would leave an empty line
+    // after rejection. Carry the original paragraph style on the new last
+    // mark as a tracked change, keeping the inserted prose in Normal.
+    const tailStyle =
+      revision &&
+      styled &&
+      elements(props).length === 1 &&
+      body.children[position + 1]?.kind !== 'paragraph'
+        ? attr(child(props, 'pStyle'))
+        : undefined;
+    let previous = item.id;
+    for (let j = index + 1; j < current.length && !originals.has(current[j].id); j++) {
+      const node = empty.part.root.children[inserts.length];
+      children.push(node);
+      const last = !current[j + 1] || originals.has(current[j + 1].id);
+      inserts.push({
+        mark: styled && !tailStyle ? node.id : previous,
+        paragraphId: node.id,
+        text: current[j].text,
+        restoreStyle: last ? tailStyle : undefined,
+      });
+      previous = node.id;
+    }
+  }
+  if (inserts.length !== count) throw Error('新增段落的原文位置已变化。');
+  const result = replaceChildren(part, body.id, children);
+  if (!result.ok) throw Error('无法安全写入新段落。');
+  const store = new TreeDocumentStore(withPart(pkg, result.part));
+  const written = store.transact((ctx) => {
+    for (const { mark, paragraphId, text, restoreStyle } of inserts) {
+      if (revision && restoreStyle && restoreStyle !== 'Normal') {
+        for (const val of [restoreStyle, 'Normal']) {
+          if (
+            !ctx.apply({
+              op: 'setParagraphProperties',
+              paragraphId,
+              properties: [{ localName: 'pStyle', attributes: { val } }],
+              revision: val === 'Normal' ? revision : undefined,
+            })
+          )
+            return;
+        }
+      }
+      if (
+        revision &&
+        !ctx.apply({ op: 'setParagraphMarkRevision', paragraphId: mark, kind: 'ins', revision })
+      )
+        return;
+      if (!ctx.apply({ op: 'insertText', paragraphId, offset: 0, text, revision })) return;
+    }
+  });
+  if (!written.ok) throw Error('无法写入新段落，请检查正文。');
+  return store.package;
+}
+
 export function readWord(name: string, bytes: Uint8Array): DocumentFile {
   openable(name, bytes.length);
   const opened = openHeadlessDocument(bytes);
@@ -339,15 +455,18 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         !['off', 'false', '0'].includes(attr(n, 'enforcement') ?? ''),
     );
   const blocks = readBody(part, locked, picturesIn(pkg));
+  const originals = new Map(blocks.map((b) => [b.id, b]));
   return {
     format: 'docx',
     name,
     blocks,
     export(current, tracked) {
-      const modified = current.filter((b, i) => b.text !== blocks[i].text);
-      if (!modified.length) return bytes;
+      const modified = current.filter(
+        (b) => originals.has(b.id) && b.text !== originals.get(b.id)!.text,
+      );
+      const inserted = current.length > blocks.length;
+      if (!modified.length && !inserted) return bytes;
       const store = new TreeDocumentStore(pkg);
-      const originals = new Map(blocks.map((b) => [b.id, b]));
       const revision = tracked ? { author: 'PaperAlong', date: new Date().toISOString() } : undefined;
       for (const block of modified) {
         const changes = patches(originals.get(block.id)!, block);
@@ -375,7 +494,9 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
           throw new Error('无法安全写回这段文字，请撤销这次修改并缩小选区。');
         }
       }
-      const output = writeOoxmlPackage(store.package);
+      const output = writeOoxmlPackage(
+        inserted ? addParagraphs(store.package, current, originals, revision) : store.package,
+      );
       const reopened = openHeadlessDocument(output);
       if (
         !reopened.ok ||
@@ -395,7 +516,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         check.length !== current.length ||
         check.some((b, i) => {
           const after = current[i],
-            before = blocks[i];
+            before = originals.get(after.id);
           if (b.text !== after.text || b.guards.length !== after.guards.length) return true;
           if (
             b.guards.some(
@@ -406,6 +527,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
             )
           )
             return true;
+          if (!before) return b.beforeRevisions !== (tracked ? '' : undefined);
           if (after.text === before.text) return b.beforeRevisions !== before.beforeRevisions;
           return tracked ? b.beforeRevisions !== before.text : b.beforeRevisions !== undefined;
         });

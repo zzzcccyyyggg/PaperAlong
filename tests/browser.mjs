@@ -1,3 +1,4 @@
+import { checkLibrary } from './library.mjs';
 import { checkWriting } from './writing.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,8 +19,9 @@ const fake = createServer(async (req, res) => {
   const data = JSON.parse(raw);
   requests.push(data);
   const prompt = JSON.parse(data.messages.at(-1).content);
-  const content =
-    prompt.作者要求 === '讨论证据'
+  const content = Array.isArray(prompt.历史问答)
+    ? '蒸腾 transpiration'
+    : prompt.作者要求 === '讨论证据'
       ? '这项研究只能说明相关性。'
       : prompt.作者要求 === '再精简'
         ? '树荫与热舒适度相关。'
@@ -35,6 +37,7 @@ async function runHost(ai) {
     env: {
       ...process.env,
       PORT: '0',
+      PAPERALONG_DATA_DIR: '',
       PAPERALONG_CHAT_URL: ai ? 'http://127.0.0.1:' + fake.address().port + '/chat/completions' : '',
       PAPERALONG_MODEL: ai ? 'test-model' : '',
       PAPERALONG_API_KEY: '',
@@ -412,6 +415,7 @@ try {
   console.log('✓ independent rooms, cross-passage turns, searchable local PDF and one-time excerpts');
   await ai.close();
   await checkWriting({ load, button, download, capture, requests });
+  await checkLibrary({ load, button, capture, requests });
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

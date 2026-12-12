@@ -3,6 +3,9 @@ import { BookOpen, Check, FileText, FileUp, LibraryBig, Search, Trash2, X } from
 import { MAX_CLIPS, readReference, type Clip, type Reference } from '../workspace/references';
 import type { Discussions } from '../workspace/discussions';
 import { Dialog } from './shared';
+import { Bibliography, CitationEditor, type CitationTools, type CitationView } from './Citations';
+import { recordStart } from '../workspace/citations';
+import './library.css';
 
 function Passage({ text, query }: { text: string; query: string }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -32,7 +35,8 @@ export function Library({
   discussions,
   close,
   preview,
-}: {
+  ...tools
+}: CitationTools & {
   discussions: Discussions;
   close: () => void;
   preview: boolean;
@@ -49,6 +53,7 @@ export function Library({
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(20);
   const [clips, setClips] = useState(current.clips);
+  const [citations, setCitations] = useState<CitationView>();
   const [drag, setDrag] = useState(false);
   const results = useMemo(() => {
     if (picked) return clips;
@@ -94,11 +99,18 @@ export function Library({
   }
 
   function remove(source: Reference) {
-    if (!confirm('从本稿移除「' + source.title + '」的文字及待发摘录？已有问答会保留。')) return;
+    if (
+      !confirm(
+        '从本稿移除「' + source.title + '」的文字、引用条目及待发摘录？已有问答和正文编号会保留。',
+      )
+    )
+      return false;
     if (filter === source) setFilter(undefined);
     setClips(clips.filter((c) => c.source !== source));
     discussions.removeReference(source);
+    return true;
   }
+  const actions = { ...tools, discussions, setView: setCitations, close, remove };
 
   return (
     <Dialog title="参考文献" close={close}>
@@ -144,6 +156,9 @@ export function Library({
               }}
             />
           </label>
+          <button className="outline-btn" disabled={!!loading} onClick={() => setCitations('list')}>
+            引用管理
+          </button>
           <button className="main-btn" disabled={!!loading} onClick={() => chooser.current?.click()}>
             <FileUp />
             导入文献
@@ -203,28 +218,40 @@ export function Library({
               </div>
               {results.slice(0, limit).map(({ source, part }) => {
                 const on = clips.some((c) => c.part === part);
+                const position = source.parts.indexOf(part);
+                const index = recordStart(source, position);
+                const entry = source.citations?.find((c) => c.index === index);
                 return (
-                  <label
-                    key={JSON.stringify([source.title, source.parts.indexOf(part)])}
+                  <div
+                    key={JSON.stringify([source.title, position])}
                     className={'part' + (on ? ' checked' : '')}
                   >
-                    <span className="part-head">
-                      <input
-                        type="checkbox"
-                        aria-label={source.title + ' · ' + part.location}
-                        checked={on}
-                        disabled={!on && clips.length >= MAX_CLIPS}
-                        onChange={() => {
-                          setClips(
-                            on ? clips.filter((c) => c.part !== part) : [...clips, { source, part }],
-                          );
-                        }}
-                      />
-                      <strong>{source.title}</strong>
-                      <span>{part.location}</span>
-                    </span>
-                    <Passage text={part.text} query={picked ? '' : query.trim()} />
-                  </label>
+                    <label>
+                      <span className="part-head">
+                        <input
+                          type="checkbox"
+                          aria-label={source.title + ' · ' + part.location}
+                          checked={on}
+                          disabled={!on && clips.length >= MAX_CLIPS}
+                          onChange={() => {
+                            setClips(
+                              on ? clips.filter((c) => c.part !== part) : [...clips, { source, part }],
+                            );
+                          }}
+                        />
+                        <strong>{source.title}</strong>
+                        <span>{part.location}</span>
+                      </span>
+                      <Passage text={part.text} query={picked ? '' : query.trim()} />
+                    </label>
+                    <button
+                      className="cite-part"
+                      disabled={!!loading}
+                      onClick={() => setCitations({ source, index })}
+                    >
+                      {entry ? '引用 [' + entry.number + ']' : '引用'}
+                    </button>
+                  </div>
                 );
               })}
               {limit < results.length && (
@@ -252,7 +279,17 @@ export function Library({
           </button>
         )}
         <div className="library-footer">
-          <p className="hint">在本机提取文字。仅勾选的片段、文件名和位置会随下一条消息发送。</p>
+          <p className="hint">
+            <label className="library-auto">
+              <input
+                type="checkbox"
+                checked={discussions.autoSearch}
+                onChange={(e) => discussions.setAutoSearch(e.target.checked)}
+              />
+              自动检索本稿文献
+            </label>
+            本机提取文字。开启后按问题与选文发送至多 {MAX_CLIPS} 段，含文件名与位置。手动选取时只发所选。
+          </p>
           <div>
             <button aria-pressed={picked} onClick={() => setPicked(!picked)} disabled={!library.length}>
               {picked ? '返回文献' : '预览已选'} {clips.length} / {MAX_CLIPS}
@@ -271,6 +308,11 @@ export function Library({
           </div>
         </div>
       </div>
+      {citations === 'list' ? (
+        <Bibliography {...actions} />
+      ) : (
+        citations && <CitationEditor {...actions} at={citations} />
+      )}
     </Dialog>
   );
 }

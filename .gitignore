@@ -23,3 +23,7 @@ portable/
 
 *.bib
 *.ris
+
+# Private projects and SQLite journal files
+*.sqlite
+*.sqlite-*

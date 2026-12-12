@@ -3,6 +3,17 @@ import { openable, type DocumentFile, type Block, type Guard } from './model.ts'
 const unsafe = '保留 LaTeX 结构，本段仅供讨论。';
 const special = /[\\{}$%&_^#~]/u;
 
+// All new paragraphs arrive as prose, including text copied from a
+// bibliography. Never interpret backslashes in that prose as commands.
+export function escapeTex(text: string) {
+  return text.replace(/[\\{}$%&_^#~]/gu, (c) => {
+    if (c === '\\') return '\\textbackslash{}';
+    if (c === '~') return '\\textasciitilde{}';
+    if (c === '^') return '\\textasciicircum{}';
+    return '\\' + c;
+  });
+}
+
 function closing(text: string, start: number, left: string, right: string) {
   let depth = 1;
   for (let i = start; i < text.length; i++) {
@@ -15,7 +26,7 @@ function closing(text: string, start: number, left: string, right: string) {
 
 function parseInline(b: Block) {
   const text = b.text;
-  for (let i = 0; i < text.length;) {
+  for (let i = 0; i < text.length; ) {
     if (!special.test(text[i])) {
       i++;
       continue;
@@ -76,12 +87,15 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
   const hasDocument = /\\begin\{document\}/u.test(source);
   let active = !hasDocument,
     skipUntil = '';
-  const offsets: number[] = [],
-    blocks: Block[] = [];
+  const eol = source.match(/\r\n?|\n/)?.[0] ?? '\n';
+  const lines = new Map<string, { offset: number; end: number; original: Block }>();
+  const blocks: Block[] = [];
+  let preambleTitle: Block | undefined;
   for (const line of source.matchAll(/[^\r\n]+/gu)) {
     const raw = line[0],
       trimmed = raw.replace(/^\uFEFF/u, '').trim();
     if (!trimmed || trimmed.startsWith('%')) continue;
+    const end = line.index + raw.length;
     if (skipUntil) {
       if (trimmed.includes(skipUntil)) skipUntil = '';
       continue;
@@ -89,7 +103,19 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     if (trimmed.startsWith('\\end{document}')) break;
     if (trimmed.startsWith('\\begin{document}')) {
       active = true;
+      if (preambleTitle && /^\\begin\{document\}\s*(?:%.*)?$/u.test(trimmed)) {
+        lines.get(preambleTitle.id)!.end = end;
+        preambleTitle.noInsert = false;
+      }
       continue;
+    }
+    if (
+      active &&
+      preambleTitle &&
+      blocks.at(-1) === preambleTitle &&
+      /^\\maketitle\s*(?:%.*)?$/u.test(trimmed)
+    ) {
+      lines.get(preambleTitle.id)!.end = end;
     }
     const heading = trimmed.match(
       /^\\(title|chapter|section|subsection|subsubsection)\*?\{(.+)\}\s*(?:%.*)?$/u,
@@ -123,7 +149,11 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     parseInline(b);
     if (b.readonly && /^(\\\[|\$\$)/u.test(text)) skipUntil = text.startsWith('$$') ? '$$' : '\\]';
     blocks.push(b);
-    offsets.push(offset);
+    lines.set(b.id, { offset, end, original: b });
+    if (!active) {
+      b.noInsert = true;
+      preambleTitle = b;
+    }
   }
   if (!blocks.length) throw new Error('未找到可读段落，请打开有正文的单个 .tex 文件。');
   return {
@@ -133,16 +163,28 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     export(current) {
       let cursor = 0;
       const parts: string[] = [];
+      let boundary = 0;
       current.forEach((b, i) => {
-        if (blocks[i].text === b.text) return;
+        const line = lines.get(b.id);
+        if (!line) {
+          // Insert at the end of the physical source line, after trailing
+          // comments, or after \maketitle for a title in the preamble.
+          if (cursor > boundary) throw Error('无法在此处写入新段落。');
+          parts.push(source.slice(cursor, boundary), eol, eol, escapeTex(b.text));
+          cursor = boundary;
+          if (current[i + 1] && lines.has(current[i + 1].id)) parts.push(eol);
+          return;
+        }
+        boundary = line.end;
+        if (line.original.text === b.text) return;
         let end = 0;
         for (const g of [...b.guards, { start: b.text.length, end: b.text.length }]) {
           if (special.test(b.text.slice(end, g.start)))
             throw new Error('新文字包含 LaTeX 特殊符号，请改用普通文字。');
           end = g.end;
         }
-        parts.push(source.slice(cursor, offsets[i]), b.text);
-        cursor = offsets[i] + blocks[i].text.length;
+        parts.push(source.slice(cursor, line.offset), b.text);
+        cursor = line.offset + line.original.text.length;
       });
       return new TextEncoder().encode(parts.join('') + source.slice(cursor));
     },
