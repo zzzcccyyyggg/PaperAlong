@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.3.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.4.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -26,6 +26,22 @@ Open [the local workspace](http://127.0.0.1:4173). The server listens on loopbac
 
 For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
 
+## Write on a phone
+
+<p align="center">
+  <img src="docs/phone-writing.png" width="31%" alt="Focus editor and local undo">
+  <img src="docs/phone-compare.png" width="31%" alt="Compare before applying the edit">
+  <img src="docs/phone-handoff.png" width="31%" alt="Review the draft before sending it to the assistant">
+</p>
+
+1. Select a passage and tap **编辑**. Use the arrow buttons to undo or redo typing, insert paired punctuation, and restore missing placeholders at the cursor. Tap **对照** to compare both versions.
+2. Move to the previous or next editable paragraph, or between cells in a table. Leaving the editor with **收起** or moving on retains unfinished text and the cursor in this tab. Resume with **草稿** or **续写**.
+3. Tap **应用修改** to commit one edit or **应用并继续** to commit and advance. Each applied edit has its own undo step. Text containing line breaks or incomplete placeholders can be kept as a draft.
+4. **交给 AI** previews your draft in the active conversation. Only the send button starts a request. The draft replaces the candidate for that message. Returning to writing, changing conversations or closing the assistant clears the attachment.
+5. Save a private workspace before closing or refreshing the page. Workspaces with writing drafts require version 0.4.0 or later. Open **记录 → 草稿** to review archived drafts if the source wording has changed.
+
+On desktop, use the focus editor button or `Shift + F2` for the same workflow.
+
 ## Read on a phone
 
 <p align="center">
@@ -40,7 +56,7 @@ On a phone use a browser that can open local HTML files or host the app behind a
 
 ## Continue an edit
 
-- Select prose and press `F2` to edit it in context. Apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`. Table cells use a larger edit dialog.
+- On desktop, select prose without a draft and press `F2` to edit it in context. Apply with `Ctrl / ⌘ + Enter` or cancel with `Esc`. Table cells use a larger edit dialog.
 - Changing the selection keeps your current conversation open. Use **+** to start a separate discussion about the same passage. Switch conversations in the drop-down without losing the selection. The pencil button lets you rename or delete a conversation.
 - In **记录**, choose **对话** to resume a conversation, including an unsent draft or pending suggestion. Replies stay with the passage that started the request. If the original wording has changed, older suggestions are available for reference only.
 - Choose **已改段落** to compare individual paragraphs to the original. Restoring one paragraph is undoable. The number warning highlights some changes in digits, percentages and comparisons. Always check the underlying results yourself.

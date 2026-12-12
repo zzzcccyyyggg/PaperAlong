@@ -1,3 +1,4 @@
+import { checkWriting } from './writing.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -409,6 +410,8 @@ try {
   await button(ai, '删除对话').click();
   assert.equal(await ai.locator('.turn').count(), 4);
   console.log('✓ independent rooms, cross-passage turns, searchable local PDF and one-time excerpts');
+  await ai.close();
+  await checkWriting({ load, button, download, capture, requests });
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

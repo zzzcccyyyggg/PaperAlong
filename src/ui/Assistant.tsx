@@ -22,10 +22,15 @@ import { surrounding } from '../document/context';
 import { ConversationBar } from './ConversationBar';
 import { Library } from './Library';
 import { NumberCheck } from './NumberCheck';
+import type { WritingDraft } from '../workspace/drafts';
 import { Discussions, type Mode } from '../workspace/discussions';
 type Props = {
   target?: Target;
   sample: boolean;
+  writing?: WritingDraft;
+  handoff?: { draft: WritingDraft; room: number };
+  onDetach: () => void;
+  onWrite: (t: Target) => void;
   model?: string;
   discussions: Discussions;
   blocks: Block[];
@@ -76,7 +81,12 @@ export function EditDialog({
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            if (
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229 &&
+              (e.ctrlKey || e.metaKey) &&
+              e.key === 'Enter'
+            ) {
               e.preventDefault();
               if (!error && value !== target.original) commit(value);
             }
@@ -113,6 +123,10 @@ export function Assistant(props: Props) {
 function Conversation({
   target,
   sample,
+  writing,
+  handoff,
+  onDetach,
+  onWrite,
   model,
   discussions,
   blocks,
@@ -122,6 +136,13 @@ function Conversation({
   onReturn,
   onClear,
 }: Props) {
+  const attached =
+    handoff && handoff.room === discussions.current.id && handoff.draft === writing
+      ? writing
+      : undefined;
+  useEffect(() => {
+    if (handoff && !attached) onDetach();
+  }, [handoff, attached, onDetach]);
   const timeline = discussions.timeline();
   const { clips } = discussions.current;
   const [library, setLibrary] = useState<'browse' | 'preview'>();
@@ -130,7 +151,8 @@ function Conversation({
     () => active ?? discussions.open(target, sample),
     [active, discussions, target, sample],
   );
-  const { proposal, isExample, input, mode, busy, problem } = draft.data;
+  const { proposal: priorProposal, isExample, input, mode, busy, problem } = draft.data;
+  const proposal = attached ? '' : priorProposal;
   const setInput = (input: string) => draft.update({ input });
   const setMode = (mode: Mode) => draft.update({ mode });
   const [include, setInclude] = useState(false);
@@ -151,13 +173,14 @@ function Conversation({
   const composer = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = list.current;
-    if (el && (timeline.length || busy || problem)) el.scrollTop = el.scrollHeight;
-  }, [timeline.length, busy, problem, proposal]);
+    if (el && (timeline.length || busy || problem || attached)) el.scrollTop = el.scrollHeight;
+  }, [timeline.length, busy, problem, proposal, attached]);
 
   function submit() {
     if (!input.trim() || busy) return;
     if (!model) return onSetup();
-    void draft.submit(fetch, include ? context : undefined);
+    void draft.submit(fetch, include ? context : undefined, attached?.value);
+    if (attached) onDetach();
     setInclude(false);
   }
   const notice = target && proposal ? checkCandidate(target, proposal) : '';
@@ -205,7 +228,7 @@ function Conversation({
                 <details>
                   <summary>第 {i + 1} 轮改写</summary>
                   <p>{text}</p>
-                  {entry === draft && !stale && (
+                  {entry === draft && !stale && !attached && (
                     <button
                       disabled={busy}
                       onClick={() => {
@@ -247,6 +270,22 @@ function Conversation({
               <p>直接提问或附上文献。点选段落后，就能在这个对话里继续改稿。</p>
             </div>
           )
+        )}
+        {target && writing && (
+          <section className="writing-review">
+            <div className="section-meta">
+              <strong>写作草稿</strong>
+              <button onClick={() => onWrite(target)}>
+                <PencilLine />
+                返回写作
+              </button>
+            </div>
+            {attached ? (
+              <p>{displayText(target, writing.value)}</p>
+            ) : (
+              <small>草稿已暂存，回到写作页可交给 AI。</small>
+            )}
+          </section>
         )}
         {target && proposal && (
           <section className="suggestion">
@@ -316,6 +355,17 @@ function Conversation({
         )}
       </div>
       <div className="composer">
+        {attached && (
+          <div className="clip-bar writing-clip">
+            <button onClick={() => onWrite(attached.target)}>
+              <PencilLine />
+              本轮附上写作草稿
+            </button>
+            <button onClick={onDetach} aria-label="移除本轮草稿">
+              <X />
+            </button>
+          </div>
+        )}
         {clips.length > 0 && (
           <div className="clip-bar">
             <button onClick={() => setLibrary('preview')} title="预览文献摘录">
@@ -327,7 +377,7 @@ function Conversation({
             </button>
           </div>
         )}
-        {target && !busy && !include && !clips.length && (
+        {target && !busy && !include && !clips.length && !attached && (
           <div className="shortcuts">
             {!target.block.readonly && (
               <>
@@ -414,6 +464,7 @@ function Conversation({
                 e.key === 'Enter' &&
                 !e.shiftKey &&
                 !e.nativeEvent.isComposing &&
+                e.keyCode !== 229 &&
                 !matchMedia('(pointer: coarse)').matches
               ) {
                 e.preventDefault();
@@ -436,7 +487,7 @@ function Conversation({
               </select>
               <ChevronDown />
             </label>
-            {target && !target.block.readonly && (
+            {target && !target.block.readonly && !attached && (
               <button type="button" disabled={busy} onClick={() => setEditing(true)}>
                 <CornerDownLeft />
                 手写建议

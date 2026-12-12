@@ -123,6 +123,7 @@ function pickedRange() {
 type ReaderProps = {
   blocks: Block[];
   editor?: InlineEditor;
+  hasDraft: boolean;
   active?: Target;
   noted: Set<string>;
   onSelect: (selection: Target) => void;
@@ -192,6 +193,7 @@ const Line = memo(function Line({
 export function Reader({
   blocks,
   editor,
+  hasDraft,
   active,
   noted,
   onSelect,
@@ -308,7 +310,7 @@ export function Reader({
         <div className="touch-tools">
           <button disabled={!!active.block.readonly} onClick={onEdit}>
             <PencilLine />
-            编辑
+            {hasDraft ? '续写' : '编辑'}
           </button>
           <button onClick={onNote}>
             <NotebookPen />

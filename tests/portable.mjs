@@ -45,6 +45,26 @@ try {
   assert.equal(await page.locator('.part').count(), 2);
   await button('附到本轮').tap();
   assert.ok(await page.locator('.clip-bar').isVisible());
+  await button('关闭侧栏').tap();
+  page.on('dialog', (d) => d.accept());
+  await page
+    .locator('#open-file')
+    .setInputFiles({ name: '文稿.tex', mimeType: 'text/plain', buffer: Buffer.from('结论 $x$。') });
+  await page.getByText('文稿.tex').waitFor();
+  await page.locator('.prose').first().tap();
+  await button('编辑').tap();
+  assert.equal(await page.getByLabel('修改文字').inputValue(), '结论 ⟦1⟧。');
+  assert.ok(
+    await page.evaluate(
+      async () => (await document.fonts.load('17px "Noto Sans Math"', '⟦1⟧')).length > 0,
+    ),
+  );
+  await page.getByLabel('修改文字').fill('示例结论 ⟦1⟧。');
+  await button('收起').tap();
+  await button('续写').tap();
+  assert.equal(await page.getByLabel('修改文字').inputValue(), '示例结论 ⟦1⟧。');
+  await button('应用修改').tap();
+  assert.match(await page.locator('.prose').first().innerText(), /示例结论/);
   assert.deepEqual(errors, []);
   console.log(
     '✓ offline HTML: English and Chinese PDF text, page numbers, empty pages, search and selection with no HTTP requests',

@@ -22,6 +22,7 @@ import {
   List,
   LockKeyhole,
   Menu,
+  Maximize2,
   MessageSquareText,
   Minus,
   NotebookPen,
@@ -42,6 +43,7 @@ import {
   targetFor,
   sameTarget,
   translate,
+  MAX_SELECTION,
   type Block,
   type Target,
 } from './document/model';
@@ -59,9 +61,12 @@ import { Dialog, download } from './ui/shared';
 import { readingPlace, restorePlace } from './ui/readingPlace';
 import { Records } from './ui/Records';
 import './style.css';
+import { MobileViewport } from './ui/MobileViewport';
+import { Writer } from './ui/Writer';
+import { WritingDrafts, type WritingDraft } from './workspace/drafts';
 
 type Panel = 'assistant' | 'notes' | 'records';
-type Modal = 'edit' | 'export' | 'settings' | 'preferences' | 'note' | null;
+type Modal = 'writer' | 'edit' | 'export' | 'settings' | 'preferences' | 'note' | null;
 
 const sampleName = '城市绿荫与夏季步行舒适度.docx';
 const isMobile = () => matchMedia('(max-width: 850px)').matches;
@@ -96,7 +101,7 @@ function App() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [discarded]);
   async function load(file?: File) {
-    if (discarded() && !confirm('当前文稿有未导出的修改、笔记或讨论。仍要切换吗？')) return;
+    if (discarded() && !confirm('当前文稿有尚未保存的修改、草稿、笔记或讨论。仍要切换吗？')) return;
     const key = ++serial.current;
     setLoading(file ? '正在打开论文…' : '正在打开示例稿…');
     showError('');
@@ -141,6 +146,7 @@ function App() {
         if (f) void load(f);
       }}
     >
+      <MobileViewport />
       <input
         type="file"
         ref={fileInput}
@@ -208,6 +214,10 @@ function Workspace({
   pending: { current: () => boolean };
 }) {
   const { book, discussions } = session;
+  const [drafts] = useState(() => session.drafts ?? new WritingDrafts());
+  const [, refreshDrafts] = useState(0);
+  const [handoff, setHandoff] = useState<{ draft: WritingDraft; room: number }>();
+  const [showDrafts, setShowDrafts] = useState(false);
   const [selection, setSelection] = useState<Target | undefined>(() =>
     demo ? targetFor(book.blocks[4]) : session.selection,
   );
@@ -215,6 +225,9 @@ function Workspace({
   const [left, setLeft] = useState(() => innerWidth > 1090);
   const [right, setRight] = useState(() => !isMobile());
   const [tab, setTab] = useState<Panel>('assistant');
+  useEffect(() => {
+    if (!right || tab !== 'assistant') setHandoff(undefined);
+  }, [right, tab]);
   const [modal, setModal] = useState<Modal>(null);
   const [note, setNote] = useState('');
   const [notes, setNotes] = useState<Note[]>(session.notes);
@@ -238,6 +251,7 @@ function Workspace({
   const snapshot = useRef({
     notes: session.notes,
     revision: discussions.revision(),
+    drafts: drafts.revision,
     hadRecords: discussions.hasContent,
   });
   useLayoutEffect(() => {
@@ -251,9 +265,10 @@ function Workspace({
   const name = book.file.name;
   const title = name.replace(/\.[^.]+$/, '');
   const current = selection?.block;
+  const writing = selection ? drafts.find(selection) : undefined;
   const inlineEditing = modal === 'edit' && !!selection && !current?.cell;
   const sampleProposal =
-    demo && !version && current === book.blocks[4] && selection?.original === current?.text;
+    demo && !writing && !version && current === book.blocks[4] && selection?.original === current?.text;
   const headings = useMemo(
     () => book.blocks.filter((b) => ['heading', 'subheading'].includes(b.kind)),
     [book, version],
@@ -285,6 +300,8 @@ function Workspace({
   }, [message]);
   useEffect(() => {
     pending.current = () =>
+      modal === 'writer' ||
+      drafts.revision !== snapshot.current.drafts ||
       modal === 'note' ||
       modal === 'edit' ||
       (notes !== snapshot.current.notes && (notes.length > 0 || snapshot.current.notes.length > 0)) ||
@@ -293,7 +310,7 @@ function Workspace({
     return () => {
       pending.current = () => false;
     };
-  }, [pending, notes, modal, discussions]);
+  }, [pending, notes, modal, discussions, drafts]);
   useEffect(() => {
     const area = scroll.current;
     if (!area || preview) return;
@@ -356,10 +373,11 @@ function Workspace({
   }
   function side(target: Panel = 'assistant') {
     setRight(true);
+    setShowDrafts(false);
     setTab(target);
     if (innerWidth <= 1090) setLeft(false);
   }
-  function edit() {
+  function edit(focus = false) {
     if (!selection) {
       setMessage('请先点选一段正文');
       return;
@@ -369,7 +387,42 @@ function Workspace({
       return;
     }
     window.getSelection()?.removeAllRanges();
-    setModal('edit');
+    if (focus || isMobile() || writing) write(selection);
+    else setModal('edit');
+  }
+  function write(t: Target) {
+    if (t.original.length > MAX_SELECTION * 2) {
+      setProblem('这一段过长，请先划选要编辑的句子。');
+      return;
+    }
+    window.getSelection()?.removeAllRanges();
+    setHandoff(undefined);
+    setPreview(undefined);
+    setSelection(t);
+    if (isMobile()) setRight(false);
+    setModal('writer');
+  }
+  function keepDraft(draft: WritingDraft) {
+    if (draft.value === draft.target.original) drafts.remove(draft.target);
+    else drafts.save(draft);
+    refreshDrafts(drafts.revision);
+  }
+  function finishWriting(ask: boolean) {
+    if (!selection) return;
+    const kept = drafts.find(selection);
+    setModal(null);
+    go(selection.block.id, 'nearest', ask);
+    if (ask) {
+      setHandoff(kept ? { draft: kept, room: discussions.current.id } : undefined);
+      side();
+    } else if (kept) setMessage('草稿已暂存，导出私人工作稿可保留');
+  }
+  function commitWriting(text: string, next?: Target) {
+    if (!selection) return;
+    book.apply(selection, text);
+    drafts.remove(selection);
+    afterChange(false, false, next);
+    if (!next) setMessage('修改已应用，可撤销');
   }
   function annotate() {
     if (selection) {
@@ -377,10 +430,12 @@ function Workspace({
       setModal('note');
     }
   }
-  function afterChange(accepted = false, keepSide = false) {
+  function afterChange(accepted = false, keepSide = false, next?: Target) {
     const edit = book.lastEdit;
     if (!edit) return;
     discussions.changed(edit, accepted);
+    drafts.changed(edit);
+    setHandoff(undefined);
     setNotes((list) => {
       const next = list.map((n) => {
         const moved = translate(n.target, edit);
@@ -388,11 +443,11 @@ function Workspace({
       });
       return next.every((n, i) => n === list[i]) ? list : next;
     });
-    setSelection(edit.after);
-    setModal(null);
+    setSelection(next ?? edit.after);
+    setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
     window.getSelection()?.removeAllRanges();
-    go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
+    if (!next) go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
   }
   function apply(text: string, accepted = false) {
     if (!selection) return;
@@ -446,11 +501,12 @@ function Workspace({
   function savePrivateCopy() {
     try {
       remember();
-      const data = saveSession({ book, notes, selection, discussions, place: place.current });
+      const data = saveSession({ book, notes, selection, discussions, drafts, place: place.current });
       download(Uint8Array.from(data).buffer, title + '.paperalong');
       snapshot.current = {
         notes,
         revision: discussions.revision(),
+        drafts: drafts.revision,
         hadRecords: discussions.hasContent,
       };
       book.markSaved();
@@ -484,7 +540,7 @@ function Workspace({
       }
       if (e.key === 'F2' && selection && !preview) {
         e.preventDefault();
-        edit();
+        edit(e.shiftKey);
         return;
       }
       if (e.key === 'Escape') {
@@ -540,7 +596,7 @@ function Workspace({
           <strong title={name}>{name}</strong>
           {demo && <span className="file-tag">示例稿</span>}
           {restored && <span className="file-tag">工作稿</span>}
-          {book.dirty && (
+          {(book.dirty || drafts.revision !== snapshot.current.drafts) && (
             <span title="有尚未导出的修改" className="unsaved">
               ●
             </span>
@@ -652,6 +708,18 @@ function Workspace({
           <div className="tools">
             {!preview && (
               <>
+                {drafts.items.length > 0 && (
+                  <button
+                    className="draft-hub"
+                    aria-label="查看写作草稿"
+                    onClick={() => {
+                      side('records');
+                      setShowDrafts(true);
+                    }}
+                  >
+                    草稿 {drafts.items.length}
+                  </button>
+                )}
                 <button
                   className="read-settings"
                   title="阅读设置"
@@ -669,10 +737,19 @@ function Workspace({
                   className="not-mobile"
                   title="编辑选文 (F2)"
                   disabled={!current || !!current.readonly}
-                  onClick={edit}
+                  onClick={() => edit()}
                 >
                   <PencilLine />
-                  编辑
+                  {writing ? '续写' : '编辑'}
+                </button>
+                <button
+                  className="not-mobile"
+                  aria-label="专注写作"
+                  title="专注写作 (Shift+F2)"
+                  disabled={!current || !!current.readonly}
+                  onClick={() => edit(true)}
+                >
+                  <Maximize2 />
                 </button>
               </>
             )}
@@ -706,7 +783,8 @@ function Workspace({
               active={selection}
               noted={marked}
               onSelect={select}
-              onEdit={edit}
+              hasDraft={!!writing}
+              onEdit={() => edit()}
               onNote={annotate}
               onAsk={() => side()}
               onClear={() => select()}
@@ -752,6 +830,10 @@ function Workspace({
           <Assistant
             key={JSON.stringify([version, current?.id, selection?.start, selection?.end])}
             target={selection}
+            writing={writing}
+            handoff={right && tab === 'assistant' ? handoff : undefined}
+            onDetach={() => setHandoff(undefined)}
+            onWrite={write}
             model={model}
             sample={sampleProposal}
             discussions={discussions}
@@ -765,6 +847,14 @@ function Workspace({
         </div>
         {tab === 'records' && (
           <Records
+            key={String(showDrafts)}
+            drafts={drafts.items}
+            showDrafts={showDrafts}
+            onWrite={write}
+            onDelete={(t) => {
+              drafts.remove(t);
+              refreshDrafts(drafts.revision);
+            }}
             resume={(clear) => {
               if (clear) select();
               side();
@@ -820,6 +910,19 @@ function Workspace({
           </section>
         )}
       </aside>
+      {modal === 'writer' && selection && (
+        <Writer
+          target={selection}
+          drafts={drafts}
+          blocks={book.blocks}
+          size={size}
+          spacing={spacing}
+          keep={keepDraft}
+          close={finishWriting}
+          move={(t) => setSelection(t)}
+          commit={commitWriting}
+        />
+      )}
       {modal === 'edit' && selection && current?.cell && (
         <EditDialog
           target={selection}
@@ -930,10 +1033,10 @@ function Workspace({
               </>
             )}
             <p>
-              原文件在浏览器处理。点击发送会提交本次选文、要求、当前候选和所选对话最近四轮问答。仅本轮附上的前后文、文献摘录及其文件名和位置会一同发送。识别出的公式与引用以标记代替。
+              原文件在浏览器处理。点击发送会提交本次选文、要求、当前候选和所选对话最近四轮问答。附上写作草稿时，本轮用这份草稿作为候选。仅本轮附上的前后文、文献摘录及其文件名和位置会一同发送。识别出的公式与引用以标记代替。
             </p>
             <p>
-              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留笔记、对话、文献文本与阅读位置，可在导出时保存私人工作稿。
+              字号与行距保存在本机。退出、刷新或切换文稿前，请下载副本。要保留写作草稿、笔记、对话、文献文本与阅读位置，可在导出时保存私人工作稿。
             </p>
             {!demo && (
               <button className="outline-btn" onClick={sample}>
@@ -947,7 +1050,7 @@ function Workspace({
         <Dialog title="导出副本" close={() => setModal(null)}>
           <div className="edit-body">
             <p className="hint">
-              只导出已应用的修改，原文件保持不变。未采纳的建议、对话、参考资料库和笔记均不会写入论文。
+              只导出已应用的修改，原文件保持不变。写作草稿、未采纳的建议、对话、文献库和笔记均不会写入论文。
             </p>
             <button
               className="export-summary"
@@ -1009,7 +1112,7 @@ function Workspace({
               </button>
               <p>
                 下次用「打开论文」载入 .paperalong
-                文件，继续上次的进度。含原件、修改、笔记、对话、草稿和文献提取的文字。重开后需重新勾选摘录。文件未加密，请勿作为论文发送。
+                文件，继续上次的进度。含原件、修改、笔记、对话、写作草稿和文献提取的文字。重开后需重新勾选摘录。文件未加密，请勿作为论文发送。
               </p>
             </div>
           </div>

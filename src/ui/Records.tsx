@@ -1,10 +1,17 @@
 import { useState, useSyncExternalStore } from 'react';
-import { History, LocateFixed, RotateCcw, MessagesSquare } from 'lucide-react';
+import { History, LocateFixed, RotateCcw, MessagesSquare, Trash2, PencilLine } from 'lucide-react';
 import { displayText, targetFor, type Block, type Manuscript, type Target } from '../document/model';
 import { Discussions, type Discussion } from '../workspace/discussions';
 import { Comparison } from './shared';
 import { NumberCheck } from './NumberCheck';
 
+import type { WritingDraft } from '../workspace/drafts';
+type WritingProps = {
+  drafts: readonly WritingDraft[];
+  showDrafts: boolean;
+  onWrite: (target: Target) => void;
+  onDelete: (target: Target) => void;
+};
 type Props = {
   discussions: Discussions;
   book: Manuscript;
@@ -95,7 +102,17 @@ function ConversationCard({
   );
 }
 
-export function Records({ discussions, book, locate, restore, resume }: Props) {
+export function Records({
+  discussions,
+  book,
+  locate,
+  restore,
+  resume,
+  drafts,
+  showDrafts,
+  onWrite,
+  onDelete,
+}: Props & WritingProps) {
   useSyncExternalStore(discussions.subscribe, discussions.revision);
   const records = discussions.records;
   const groups = Map.groupBy(records, (record) => record.room);
@@ -103,21 +120,67 @@ export function Records({ discussions, book, locate, restore, resume }: Props) {
     const before = book.file.blocks[i];
     return before.text === after.text ? [] : [{ after, before }];
   });
-  const [which, setWhich] = useState<'chat' | 'changes'>(() =>
-    records.some((t) => t.pending) || !changes.length ? 'chat' : 'changes',
+  const [which, setWhich] = useState<'chat' | 'changes' | 'writing'>(() =>
+    showDrafts ? 'writing' : records.some((t) => t.pending) || !changes.length ? 'chat' : 'changes',
   );
   const chat = which === 'chat';
+  const writing = which === 'writing';
   return (
     <section className="records">
       <div className="switch">
         <button aria-pressed={chat} onClick={() => setWhich('chat')}>
           对话 {groups.size}
         </button>
-        <button aria-pressed={!chat} onClick={() => setWhich('changes')}>
+        {(drafts.length > 0 || writing) && (
+          <button aria-pressed={writing} onClick={() => setWhich('writing')}>
+            草稿 {drafts.length}
+          </button>
+        )}
+        <button aria-pressed={which === 'changes'} onClick={() => setWhich('changes')}>
           已改段落 {changes.length}
         </button>
       </div>
-      {chat ? (
+      {writing ? (
+        <>
+          <p className="hint">
+            {drafts.length
+              ? '草稿尚未写入正文。保存私人工作稿，可在其他设备续写。'
+              : '没有暂存的写作草稿。'}
+          </p>
+          {drafts.map(({ target: t, value }, i) => {
+            const live = book.get(t.block.id) === t.block;
+            return (
+              <section className="record-card" key={i}>
+                <div className="record-meta">
+                  <span>{live ? '待续写' : '原句已变 · 仅供回看'}</span>
+                  <button
+                    aria-label="删除写作草稿"
+                    onClick={() => {
+                      if (confirm('删除这份草稿？正文会保留。')) onDelete(t);
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+                <button
+                  className="record-quote"
+                  title="定位正文"
+                  onClick={() => locate(live ? t : targetFor(book.get(t.block.id)))}
+                >
+                  {displayText(t)}
+                </button>
+                <p className="writing-sample">{value ? displayText(t, value) : '（空草稿）'}</p>
+                {live && (
+                  <button className="text-action" onClick={() => onWrite(t)}>
+                    <PencilLine />
+                    继续写作
+                  </button>
+                )}
+              </section>
+            );
+          })}
+        </>
+      ) : chat ? (
         records.length ? (
           [...groups].map(([room, entries]) => (
             <section key={room.id} className="room-records">

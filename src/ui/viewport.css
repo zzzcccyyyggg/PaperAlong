@@ -1,0 +1,79 @@
+@media (max-width: 850px) {
+  /* Fixed elements use the layout viewport as their containing block. An
+     already resized layout leaves a bottom inset of zero. */
+  .shell .sidebar,
+  dialog[open]:not(.writer-dialog) {
+    bottom: max(0px, calc(100% - var(--visual-height, 100dvh) - var(--visual-top, 0px)));
+  }
+  .shell .sidebar {
+    max-height: calc(var(--visual-height, 100dvh) - max(6px, env(safe-area-inset-top)));
+    overscroll-behavior: contain;
+    overflow-y: auto;
+  }
+  dialog[open]:not(.writer-dialog) {
+    top: var(--visual-top, 0px);
+    max-height: min(88dvh, calc(var(--visual-height, 100dvh) - 12px));
+    overflow-y: auto;
+  }
+
+  :root[data-short-viewport] .sidebar .shortcuts,
+  :root[data-short-viewport] .sidebar .api-hint {
+    display: none;
+  }
+  :root[data-short-viewport] .sidebar .tab-row {
+    height: 40px;
+  }
+  :root[data-short-viewport] .sidebar .conversation-bar {
+    margin-top: 4px;
+  }
+  :root[data-short-viewport] .sidebar .composer {
+    padding-block: 4px;
+  }
+  :root[data-short-viewport] .composer form {
+    padding-block: 6px;
+  }
+  :root[data-short-viewport] .composer textarea {
+    height: clamp(32px, calc(var(--visual-height) * 0.13), 50px);
+  }
+  :root[data-short-viewport] .composer .context-preview {
+    max-height: clamp(36px, calc(var(--visual-height) - 280px), 100px);
+    overflow-y: auto;
+    padding-block: 4px;
+    margin-bottom: 4px;
+  }
+
+  :root[data-short-viewport] dialog[open]:not(.writer-dialog) {
+    max-height: calc(var(--visual-height) - 12px);
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .dialog-head {
+    padding-block: 6px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .edit-body {
+    padding-block: 9px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .dialog-actions {
+    margin-top: 9px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) textarea {
+    max-height: max(80px, calc(var(--visual-height) - 184px));
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) :is(blockquote, .guard-list) {
+    max-height: clamp(25px, calc(var(--visual-height) - 227px), 48px);
+    overflow-y: auto;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .library {
+    max-height: none;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) :is(.library-tools, .library-footer) {
+    padding-block: 6px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) :is(.parts, .shelf) {
+    padding-block: 5px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .library-footer > div {
+    margin-top: 4px;
+  }
+  :root[data-short-viewport] dialog:not(.writer-dialog) .sources {
+    height: max(124px, calc(var(--visual-height) - 195px));
+  }
+}

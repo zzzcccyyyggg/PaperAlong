@@ -64,7 +64,7 @@ export class Discussion {
     this.controller = undefined;
     if (this.state.busy) this.update({ busy: false });
   }
-  async submit(send: typeof fetch = fetch, context?: Context) {
+  async submit(send: typeof fetch = fetch, context?: Context, writing?: string) {
     const { history, mode, input, proposal, busy } = this.state;
     const question = input.trim(),
       target = this.target;
@@ -99,7 +99,7 @@ export class Discussion {
           mode,
           text: target?.original ?? '',
           instruction: question,
-          previous: proposal,
+          previous: writing ?? proposal,
           context,
           history: recent,
           references: references.length ? references : undefined,

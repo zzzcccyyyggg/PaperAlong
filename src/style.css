@@ -1,6 +1,19 @@
+/* Some phone fonts omit the double brackets in protected tokens. */
+@font-face {
+  font-family: 'Noto Sans Math';
+  src: url('@fontsource/noto-sans-math/files/noto-sans-math-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+27E6-27E7;
+  font-display: swap;
+}
 :root {
   font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC',
+    'Noto Sans Math',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans SC',
     sans-serif;
   --green: #1d6557;
   --ink: #1f322f;
@@ -12,7 +25,8 @@
   --gold: #aa7d31;
   --paper: #fff;
   --canvas: #f2f3f0;
-  --serif: Georgia, 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', SimSun, serif;
+  --serif:
+    'Noto Sans Math', Georgia, 'Songti SC', 'Noto Serif CJK SC', 'Source Han Serif SC', SimSun, serif;
   color: var(--ink);
   background: var(--canvas);
   font-size: 14px;

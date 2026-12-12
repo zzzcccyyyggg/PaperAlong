@@ -13,6 +13,7 @@ import {
 import { readTex } from '../document/tex.ts';
 import { MAX_CLIPS, validateLibrary, type Reference } from './references.ts';
 import { Discussions, type Mode, type Turn } from './discussions.ts';
+import { WritingDrafts, type WritingDraft } from './drafts.ts';
 
 export type Note = { id: string; quote: string; body: string; target: Target };
 export type Place = { index: number; fraction: number };
@@ -20,6 +21,7 @@ export type Session = {
   book: Manuscript;
   notes: Note[];
   discussions: Discussions;
+  drafts?: WritingDrafts;
   selection?: Target;
   place?: Place;
 };
@@ -27,7 +29,8 @@ type Anchor = { index: number; quote: string } & (
   { archived: true } | { archived: false; start: number; end: number }
 );
 type SavedSession = {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  drafts?: (Omit<WritingDraft, 'target'> & { anchor: Anchor })[];
   rooms?: string[];
   activeRoom?: number;
   library?: Reference[];
@@ -72,7 +75,13 @@ async function readOriginal(name: string, data: Uint8Array) {
 export async function openSession(name: string, bytes: Uint8Array): Promise<Session> {
   checkFile(name, bytes.byteLength);
   const discussions = new Discussions();
-  if (!isPackage(name)) return { book: await readOriginal(name, bytes), notes: [], discussions };
+  if (!isPackage(name))
+    return {
+      book: await readOriginal(name, bytes),
+      notes: [],
+      discussions,
+      drafts: new WritingDrafts(),
+    };
   try {
     // A workspace contains exactly two uncompressed entries with fixed names.
     // Do not expand arbitrary archives, or use archive paths as filesystem paths.
@@ -96,7 +105,9 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       new TextDecoder('utf-8', { fatal: true }).decode(files['workspace.json']),
     );
     requireValid(
-      (m.version === 1 || m.version === 2) && isText(m.name, 512) && !/[/\\\x00-\x1f]/u.test(m.name),
+      (m.version === 1 || m.version === 2 || m.version === 3) &&
+        isText(m.name, 512) &&
+        !/[/\\\x00-\x1f]/u.test(m.name),
     );
     const source = /\.docx$/i.test(m.name) ? 'source.docx' : 'source.tex';
     requireValid(
@@ -150,6 +161,22 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
       const target = resolve(anchor);
       return { target, quote: anchor.quote, id: target.block.id, body };
     });
+    requireValid(m.drafts === undefined || (m.version !== 1 && Array.isArray(m.drafts)));
+    if (m.version === 3) requireValid(m.drafts?.length);
+    const liveDrafts = new Set<string>();
+    const drafts = new WritingDrafts(
+      (m.drafts ?? []).map(({ anchor, value, start, end }) => {
+        const target = resolve(anchor);
+        if (!anchor.archived) {
+          const key = [anchor.index, anchor.start, anchor.end].join('/');
+          requireValid(!target.block.readonly && !liveDrafts.has(key));
+          liveDrafts.add(key);
+        } else {
+          requireValid(anchor.quote.length && !('start' in anchor) && !('end' in anchor));
+        }
+        return { target, value, start, end };
+      }),
+    );
     // v1 kept a separate history per selection. Never silently share one
     // passage's questions with another when resuming an old manuscript.
     const legacy = m.version === 1;
@@ -212,23 +239,28 @@ export async function openSession(name: string, bytes: Uint8Array): Promise<Sess
         );
         return { question, answer, mode, order, sources };
       });
-      discussions
-        .open(target, false, chat)
-        .update({
-          history: turns,
-          input,
-          proposal,
-          mode: !target || target.block.readonly ? 'discuss' : mode,
-        });
+      discussions.open(target, false, chat).update({
+        history: turns,
+        input,
+        proposal,
+        mode: !target || target.block.readonly ? 'discuss' : mode,
+      });
     }
     discussions.select(discussions.rooms[active]);
-    return { book, discussions, notes, selection, place: m.place };
+    return { book, discussions, notes, drafts, selection, place: m.place };
   } catch {
     throw Error(invalid);
   }
 }
 
-export function saveSession({ book, notes, discussions, selection, place }: Session): Uint8Array {
+export function saveSession({
+  book,
+  notes,
+  discussions,
+  drafts,
+  selection,
+  place,
+}: Session): Uint8Array {
   const indices = new Map(book.blocks.map((b, i) => [b.id, i]));
   function anchor(t: Target): Anchor {
     const index = indices.get(t.block.id)!;
@@ -248,7 +280,17 @@ export function saveSession({ book, notes, discussions, selection, place }: Sess
     return [{ index, before, after }];
   });
   const data: SavedSession = {
-    version: 2,
+    // Clients which only know v2 would silently discard new drafts on save.
+    // Keep files without writing drafts compatible with those readers.
+    version: drafts?.items.length ? 3 : 2,
+    drafts: drafts?.items.length
+      ? drafts.items.map(({ target, value, start, end }) => ({
+          anchor: anchor(target),
+          value,
+          start,
+          end,
+        }))
+      : undefined,
     rooms: discussions.rooms.map((r) => r.name),
     activeRoom: discussions.rooms.indexOf(discussions.current),
     library: discussions.library,
@@ -271,7 +313,8 @@ export function saveSession({ book, notes, discussions, selection, place }: Sess
     }),
   };
   const manifest = strToU8(JSON.stringify(data));
-  if (manifest.length > MAX_META) throw Error('文献、笔记和对话等工作记录超过 8 MB。请先移除部分文献。');
+  if (manifest.length > MAX_META)
+    throw Error('文献、草稿和对话等工作记录超过 8 MB。请先导出普通副本，精简工作记录后重试。');
   return zipSync(
     { 'workspace.json': manifest, ['source.' + file.format]: file.export(file.blocks, false) },
     { level: 0 },
