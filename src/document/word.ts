@@ -5,6 +5,7 @@ import {
   paragraphTextOf,
   projectOmmlAtom,
   storyParagraphs,
+  stylesPartOf,
   writeOoxmlPackage,
   readOoxmlPart,
   replaceChildren,
@@ -19,7 +20,9 @@ import {
   resolveInternalTarget,
   resolveContentTypeOf,
 } from '@docx-editor.dev/core/store';
-import { diffChars } from 'diff';
+import { buildStyleCascadeTable, type StyleCascadeTable } from '@docx-editor.dev/core/layout';
+import { projectStyles } from './wordStyles.ts';
+import { patches, readOnly } from './wordChanges.ts';
 import { openable, type Block, type DocumentFile, type Guard, type Span } from './model.ts';
 
 const elements = (node: OoxmlNode): OoxmlElement[] =>
@@ -71,8 +74,6 @@ function kindOf(p: OoxmlParagraphNode, text: string): Block['kind'] {
   return 'prose';
 }
 
-const readOnly = '这段含复杂结构，可选文讨论，请在 Word 中调整原件。';
-
 type Pictures = Map<string, NonNullable<Guard['picture']>>;
 
 function picturesIn(pkg: OoxmlPackage): Pictures {
@@ -110,6 +111,7 @@ function project(
   comments: Set<string>,
   fields: { depth: number },
   pictures: Pictures,
+  cascade: StyleCascadeTable,
 ): WordBlock {
   const text = paragraphTextOf(part, p.id) ?? '';
   const index = paragraphOffsetIndex(p);
@@ -148,8 +150,14 @@ function project(
     }
     if (['ins', 'del', 'moveFrom', 'moveTo'].includes(n)) {
       block.readonly = '正文显示修订后的文字。原有修订已保留，本段仅供讨论。';
-      if (span && span.end > span.start)
-        (n === 'del' || n === 'moveFrom' ? deleted : inserted).push(span);
+      if (span && span.end > span.start) {
+        // A nested revision can cover a range already hidden by its parent.
+        // Keep each list disjoint so the offset projection counts it once.
+        const spans = n === 'del' || n === 'moveFrom' ? deleted : inserted;
+        const last = spans.at(-1);
+        if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+        else spans.push({ ...span });
+      }
     }
     if (n === 'sdt' || (n === 'fldSimple' && !atomic.has(node.id))) block.readonly = readOnly;
     if (n === 'hyperlink' && span)
@@ -213,10 +221,13 @@ function project(
       })
       .filter((g) => g.end > g.start);
   }
+  projectStyles(block, p, index, nodes, cascade, deleted);
   return block;
 }
 
-function readBody(part: OoxmlPart, protectedDoc: boolean, pictures: Pictures) {
+function readBody(part: OoxmlPart, protectedDoc: boolean, pkg: OoxmlPackage) {
+  const pictures = picturesIn(pkg);
+  const cascade = buildStyleCascadeTable(stylesPartOf(pkg)?.root ?? null);
   const body = child(part.root, 'body');
   if (!body) throw new Error('文件缺少 Word 正文。');
   const comments = new Set<string>(),
@@ -224,7 +235,7 @@ function readBody(part: OoxmlPart, protectedDoc: boolean, pictures: Pictures) {
   const blocks: WordBlock[] = [];
   let table = 0;
   function add(p: OoxmlParagraphNode, cell?: Block['cell'], nested = false) {
-    const b = project(p, part, comments, fields, pictures);
+    const b = project(p, part, comments, fields, pictures, cascade);
     if (protectedDoc || nested) b.readonly = readOnly;
     if (comments.size) b.noInsert = true;
     if (cell) {
@@ -253,54 +264,6 @@ function readBody(part: OoxmlPart, protectedDoc: boolean, pictures: Pictures) {
   }
   if (!blocks.length) throw new Error('未找到可阅读的正文，请选择含文字的 Word 文件。');
   return blocks;
-}
-
-type Patch = { start: number; end: number; text: string };
-
-// Diff the editable gaps independently. A repeated string on the other side of
-// a field must never be mistaken for the text at the current cursor.
-function patches(before: Block, after: Block): Patch[] {
-  if (before.readonly || before.guards.length !== after.guards.length) throw new Error(readOnly);
-  let a = 0,
-    b = 0;
-  const changes: Patch[] = [];
-  for (let i = 0; i <= before.guards.length; i++) {
-    const left = before.guards[i],
-      right = after.guards[i];
-    const from = before.text.slice(a, left?.start),
-      to = after.text.slice(b, right?.start);
-    if (from !== to) {
-      const pieces = diffChars(from, to, { maxEditLength: 1800 });
-      if (!pieces) changes.push({ start: a, end: a + from.length, text: to });
-      else {
-        let cursor = a;
-        let patch: Patch | undefined;
-        for (const c of pieces) {
-          if (!c.added && !c.removed) {
-            cursor += c.value.length;
-            patch = undefined;
-            continue;
-          }
-          if (!patch) {
-            patch = { start: cursor, end: cursor, text: '' };
-            changes.push(patch);
-          }
-          if (c.removed) {
-            cursor += c.value.length;
-            patch.end = cursor;
-          }
-          if (c.added) patch.text += c.value;
-        }
-      }
-    }
-    if (left) {
-      if (before.text.slice(left.start, left.end) !== after.text.slice(right.start, right.end))
-        throw new Error(readOnly);
-      a = left.end;
-      b = right.end;
-    }
-  }
-  return changes.reverse();
 }
 
 // Exclude unmodified data from the model and verify protected content after serialization.
@@ -454,7 +417,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         n.localName === 'documentProtection' &&
         !['off', 'false', '0'].includes(attr(n, 'enforcement') ?? ''),
     );
-  const blocks = readBody(part, locked, picturesIn(pkg));
+  const blocks = readBody(part, locked, pkg);
   const originals = new Map(blocks.map((b) => [b.id, b]));
   return {
     format: 'docx',
@@ -471,19 +434,28 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
       for (const block of modified) {
         const changes = patches(originals.get(block.id)!, block);
         const result = store.transact((ctx) => {
-          for (const { start, end, text } of changes) {
-            if (
-              end > start &&
-              !ctx.apply({ op: 'deleteText', paragraphId: block.id, start, end, revision })
-            )
-              return;
+          // Insert while the original run still exists. Deleting it first
+          // would give an entire replacement its unstyled neighbour's format.
+          for (const { start, end, text, bias } of changes.reverse()) {
             if (
               text &&
               !ctx.apply({
                 op: 'insertText',
                 paragraphId: block.id,
-                offset: tracked ? end : start,
+                offset: start,
                 text,
+                bias,
+                revision,
+              })
+            )
+              return;
+            if (
+              end > start &&
+              !ctx.apply({
+                op: 'deleteText',
+                paragraphId: block.id,
+                start: start + text.length,
+                end: end + text.length,
                 revision,
               })
             )
@@ -511,7 +483,7 @@ export function readWord(name: string, bytes: Uint8Array): DocumentFile {
         if (!saved || saved.length !== original.length || !saved.every((v, i) => v === original[i]))
           throw new Error('文档媒体发生变化，已停止导出。');
       }
-      const check = readBody(reopened.view.part(), locked, picturesIn(reopened.view.currentPackage()));
+      const check = readBody(reopened.view.part(), locked, reopened.view.currentPackage());
       const invalid =
         check.length !== current.length ||
         check.some((b, i) => {

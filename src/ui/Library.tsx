@@ -7,7 +7,7 @@ import { Bibliography, CitationEditor, type CitationTools, type CitationView } f
 import { recordStart } from '../workspace/citations';
 import './library.css';
 
-function Passage({ text, query }: { text: string; query: string }) {
+export function Passage({ text, query }: { text: string; query: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const at = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1;
   useLayoutEffect(() => {

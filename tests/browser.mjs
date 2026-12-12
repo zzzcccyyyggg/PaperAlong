@@ -1,3 +1,6 @@
+import { checkDirect } from './direct.mjs';
+import { checkSourceLookup } from './source-lookup.mjs';
+import { checkMobileInput } from './mobile-input.mjs';
 import { checkNavigation } from './navigation.mjs';
 import { checkAssistantFlow } from './assistant-flow.mjs';
 import { checkLibrary } from './library.mjs';
@@ -420,6 +423,9 @@ try {
   await checkLibrary({ load, button, capture, requests });
   await checkAssistantFlow({ load, button, requests, capture });
   await checkNavigation({ load, button, requests, capture });
+  await checkDirect({ load, button, download, requests, capture });
+  await checkSourceLookup({ load, button, requests, capture });
+  await checkMobileInput({ load, button, capture });
   assert.deepEqual(errors, []);
   console.log('✓ mock model: discuss, revise, refine, confirm, no unsolicited requests');
 } finally {

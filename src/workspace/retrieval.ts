@@ -53,7 +53,7 @@ export function retrieve(library: Reference[], question: string, selection = '')
   // Pure polish and follow-up requests do not implicitly resend evidence.
   if (
     !asksForEvidence &&
-    /润色|精简|改写|修改|续写|调整|刚才|上轮|polish|rewrite|rephrase|shorten/iu.test(question)
+    /润色|精简|改写|修改|续写|扩写|调整|刚才|上轮|polish|rewrite|rephrase|shorten/iu.test(question)
   )
     return [];
   const query = terms(question);

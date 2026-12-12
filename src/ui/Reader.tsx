@@ -1,10 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
-import { NotebookPen, PencilLine, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
+import { Quote, NotebookPen, PencilLine, Sparkles, X, WandSparkles } from 'lucide-react';
 import katex from 'katex';
+import { DirectInput, runStyle, type DirectEditor } from './Direct';
+import { SelectionTools, type QuickAction } from './SelectionTools';
+import { citationMarkers } from '../workspace/citations';
 import { Dialog } from './shared';
 import { InlineEdit, type InlineEditor } from './InlineEdit';
 import 'katex/dist/katex.min.css';
-import { displayText, targetFor, type Block, type Guard, type Target } from '../document/model';
+import {
+  displayText,
+  targetFor,
+  type Block,
+  type Guard,
+  type RunStyle,
+  type Target,
+} from '../document/model';
 
 function Formula({ tex }: { tex: string }) {
   try {
@@ -47,24 +57,46 @@ function Picture({ image }: { image: NonNullable<Guard['picture']> }) {
   );
 }
 
-function Parts({ block, active }: { block: Block; active?: Target }) {
-  const ranges: { start: number; end: number; guard?: Guard }[] = [];
-  let pos = 0;
-  function plain(end: number) {
-    const breaks = [active?.start, active?.end, end];
-    for (const i of breaks)
-      if (i !== undefined && i > pos && i <= end) {
-        ranges.push({ start: pos, end: i });
-        pos = i;
-      }
+type Sources = {
+  numbers: ReadonlySet<number>;
+  open: (number: number, block: Block) => void;
+};
+
+function Parts({ block, active, sources }: { block: Block; active?: Target; sources: Sources }) {
+  const markers = citationMarkers(block, sources.numbers);
+  const ranges: { start: number; end: number; guard?: Guard; marker?: number; style?: RunStyle }[] = [];
+  let pos = 0,
+    run = 0,
+    mark = 0,
+    lock = 0;
+  // Keep one plain text node per interval. A Word run can end inside an
+  // atomic field or a citation. Neither may split into two interactive parts.
+  while (pos < block.text.length) {
+    while (block.styles && run < block.styles.length && block.styles[run].end <= pos) run++;
+    const span = block.styles?.[run];
+    const style = span && span.start <= pos ? span : undefined;
+    const guard = block.guards[lock];
+    const marker = markers[mark];
+    if (guard?.start === pos) {
+      ranges.push({ start: pos, end: guard.end, guard, style });
+      lock++;
+      pos = guard.end;
+    } else if (marker?.start === pos) {
+      ranges.push({ start: pos, end: marker.end, marker: marker.number, style });
+      mark++;
+      pos = marker.end;
+    } else {
+      const end = Math.min(
+        block.text.length,
+        ...[active?.start, active?.end, style?.end, span?.start, guard?.start, marker?.start].filter(
+          (n): n is number => n !== undefined && n > pos,
+        ),
+      );
+      ranges.push({ start: pos, end, style });
+      pos = end;
+    }
   }
-  for (const g of block.guards) {
-    plain(g.start);
-    ranges.push({ start: g.start, end: g.end, guard: g });
-    pos = g.end;
-  }
-  plain(block.text.length);
-  return ranges.map(({ start, end, guard }) => {
+  return ranges.map(({ start, end, guard, marker, style }) => {
     const selected = active && start >= active.start && end <= active.end;
     return (
       <span
@@ -72,8 +104,31 @@ function Parts({ block, active }: { block: Block; active?: Target }) {
         data-start={start}
         data-end={end}
         data-guard={guard?.type}
-        className={selected ? 'highlight' : ''}
-        title={guard ? '受保护内容 · 修改时保留' : undefined}
+        style={runStyle(style)}
+        className={(selected ? 'highlight ' : '') + (marker ? 'citation-marker' : '')}
+        title={guard ? '受保护内容 · 修改时保留' : marker ? '查看文献与摘录' : undefined}
+        role={marker ? 'button' : undefined}
+        aria-label={marker ? '查看引用 [' + marker + ']' : undefined}
+        tabIndex={marker ? 0 : undefined}
+        onClick={
+          marker
+            ? (e) => {
+                e.stopPropagation();
+                if (window.getSelection()?.isCollapsed) sources.open(marker, block);
+              }
+            : undefined
+        }
+        onKeyDown={
+          marker
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  sources.open(marker, block);
+                }
+              }
+            : undefined
+        }
       >
         {guard?.picture ? (
           <Picture image={guard.picture} />
@@ -123,6 +178,11 @@ function pickedRange() {
 type ReaderProps = {
   blocks: Block[];
   editor?: InlineEditor;
+  direct?: DirectEditor;
+  startDirect?: (block: Block, offset: number) => void;
+  onQuick: (action: QuickAction) => void;
+  onCite: () => void;
+  sources: Sources;
   hasDraft: boolean;
   active?: Target;
   noted: Set<string>;
@@ -139,7 +199,7 @@ type ReaderProps = {
 // a drag. The CSS Highlight API can mark a subrange without splitting that node.
 const customHighlight =
   typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined';
-function paintRange(article: HTMLElement, active: Target) {
+export function textRange(article: HTMLElement, active: Target) {
   const block = article.querySelector('[data-block="' + CSS.escape(active.block.id) + '"]');
   if (!block) return;
   const range = new Range();
@@ -155,7 +215,14 @@ function paintRange(article: HTMLElement, active: Target) {
       else range.setEnd(part.firstChild!, active.end - a);
     }
   }
-  CSS.highlights.set('paper-selection', new Highlight(range));
+  return range;
+}
+
+function caretAt(el: HTMLElement, x: number, y: number) {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  if (caret) return offset(caret.offsetNode, caret.offset, el, false);
+  const range = document.caretRangeFromPoint?.(x, y);
+  if (range) return offset(range.startContainer, range.startOffset, el, false);
 }
 
 const noop = () => {};
@@ -164,7 +231,13 @@ const Line = memo(function Line({
   active,
   noted,
   onSelect,
+  sources,
+  direct,
+  startDirect,
 }: {
+  sources: Sources;
+  direct?: DirectEditor;
+  startDirect?: ReaderProps['startDirect'];
   block: Block;
   active?: Target;
   noted: boolean;
@@ -180,14 +253,23 @@ const Line = memo(function Line({
           : 'p';
   return (
     <Tag
-      className={'line ' + block.kind + (noted ? ' noted' : '')}
+      className={'line ' + block.kind + (noted ? ' noted' : '') + (direct ? ' typing' : '')}
+      style={{
+        textAlign: block.alignment,
+        textIndent: block.firstLineEm ? block.firstLineEm + 'em' : undefined,
+        paddingInlineStart:
+          block.firstLineEm && block.firstLineEm < 0 ? -block.firstLineEm + 'em' : undefined,
+      }}
       data-block={block.id}
       aria-label={block.kind === 'heading' ? displayText(targetFor(block)) : undefined}
-      onClick={() => {
-        if (window.getSelection()?.isCollapsed && block.text.trim()) onSelect(targetFor(block));
+      onClick={(e) => {
+        if (direct || !window.getSelection()?.isCollapsed || !block.text.trim()) return;
+        if (startDirect)
+          startDirect(block, caretAt(e.currentTarget, e.clientX, e.clientY) ?? block.text.length);
+        else onSelect(targetFor(block));
       }}
     >
-      <Parts block={block} active={active} />
+      {direct ? <DirectInput {...direct} /> : <Parts block={block} active={active} sources={sources} />}
     </Tag>
   );
 });
@@ -195,6 +277,11 @@ const Line = memo(function Line({
 export function Reader({
   blocks,
   editor,
+  direct,
+  startDirect,
+  onQuick,
+  onCite,
+  sources,
   hasDraft,
   active,
   noted,
@@ -208,21 +295,32 @@ export function Reader({
   composing,
 }: ReaderProps) {
   const article = useRef<HTMLElement>(null);
+  const startRef = useRef(startDirect);
+  useLayoutEffect(() => {
+    startRef.current = startDirect;
+  });
+  const begin = useCallback((block: Block, offset: number) => startRef.current?.(block, offset), []);
+  const [picked, setPicked] = useState<Target>();
   const partial = !!(
     !editor &&
+    !direct &&
     customHighlight &&
     active &&
     (active.start !== 0 || active.end !== active.block.text.length)
   );
   useLayoutEffect(() => {
     if (!partial || !active || !article.current) return;
-    paintRange(article.current, active);
+    const range = textRange(article.current, active);
+    if (range) CSS.highlights.set('paper-selection', new Highlight(range));
     return () => {
       CSS.highlights.delete('paper-selection');
     };
-  }, [active, partial]);
+  }, [active, partial, sources]);
   useEffect(() => {
-    if (editor) return;
+    if (editor || direct) {
+      setPicked(undefined);
+      return;
+    }
     let timer: number;
     let dragging = false;
     const down = () => {
@@ -238,15 +336,19 @@ export function Reader({
     function check() {
       clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (dragging) return;
+        if (dragging || document.querySelector('dialog[open]')) return;
         const pick = pickedRange();
         if (pick === 'multiple') {
           onMultiple();
           return;
         }
-        if (!pick) return;
+        if (!pick) return setPicked(undefined);
         const b = blocks.find((p) => p.id === pick.id);
-        if (b && b.text.slice(pick.start, pick.end).trim()) onSelect(targetFor(b, pick.start, pick.end));
+        if (b && b.text.slice(pick.start, pick.end).trim()) {
+          const t = targetFor(b, pick.start, pick.end);
+          setPicked(t);
+          onSelect(t);
+        }
       }, 110);
     }
     const el = article.current!;
@@ -261,7 +363,7 @@ export function Reader({
       document.removeEventListener('pointercancel', up);
       document.removeEventListener('selectionchange', check);
     };
-  }, [blocks, onSelect, onMultiple, editor]);
+  }, [blocks, onSelect, onMultiple, editor, !!direct]);
 
   const line = (block: Block) =>
     editor?.target.block === block ? (
@@ -270,7 +372,10 @@ export function Reader({
       <Line
         key={block.id}
         block={block}
-        active={!partial && active?.block === block ? active : undefined}
+        active={!partial && !direct && active?.block === block ? active : undefined}
+        sources={sources}
+        direct={direct?.typing.target.block === block ? direct : undefined}
+        startDirect={editor || !startDirect ? undefined : begin}
         onSelect={editor ? noop : onSelect}
         noted={noted.has(block.id)}
       />
@@ -307,10 +412,10 @@ export function Reader({
     }
   }
   return (
-    <article ref={article} className="paper">
+    <article ref={article} className={'paper' + (startDirect ? ' direct-mode' : '')}>
       {items}
       <div className="paper-end">
-        {onAppend && !editor ? (
+        {onAppend && !editor && !direct ? (
           <button onClick={onAppend} className="append-text">
             <PencilLine />
             {composing ? '继续写新段落' : '在文末添加段落'}
@@ -319,7 +424,22 @@ export function Reader({
           '◆'
         )}
       </div>
-      {active && !editor && (
+      {active &&
+        !editor &&
+        !direct &&
+        picked?.block === active.block &&
+        picked.start === active.start &&
+        picked.end === active.end && (
+          <SelectionTools
+            target={active}
+            range={textRange}
+            onEdit={onEdit}
+            onQuick={onQuick}
+            onCite={onCite}
+            close={() => setPicked(undefined)}
+          />
+        )}
+      {active && !editor && !direct && (
         <div className="touch-tools">
           <button disabled={!!active.block.readonly} onClick={onEdit}>
             <PencilLine />
@@ -329,8 +449,17 @@ export function Reader({
             <NotebookPen />
             笔记
           </button>
-          <button className="main-btn" onClick={onAsk}>
-            <Sparkles />和 AI 讨论
+          <button aria-label="快速引用" title="快速引用" onClick={onCite}>
+            <Quote />
+            <span>引用</span>
+          </button>
+          <button aria-label="选文助手" title="润色或扩写" onClick={() => onQuick('polish')}>
+            <WandSparkles />
+            {active.block.readonly ? '提问' : '润色'}
+          </button>
+          <button className="main-btn" aria-label="和 AI 讨论" onClick={onAsk}>
+            <Sparkles />
+            讨论
           </button>
           <button className="dismiss" onClick={onClear} aria-label="取消选择">
             <X />

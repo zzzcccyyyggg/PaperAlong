@@ -1,4 +1,4 @@
-import type { Block, Target } from '../document/model.ts';
+import { checkCandidate, type Block, type Target } from '../document/model.ts';
 import type { Reference } from './references.ts';
 
 export const fields = {
@@ -34,8 +34,46 @@ export function validCitation(c: Citation, source: Reference) {
 // An abstract can span several excerpts. Cite its record, not the clicked excerpt.
 export function recordStart(source: Reference, index: number) {
   if (!/\.(?:bib|ris)$/i.test(source.title)) return 0;
-  while (index && / · (?:[2-9]|\d{2,})$/u.test(source.parts[index].location)) index--;
-  return index;
+  const split = /^(.+ · )(\d+)$/u.exec(source.parts[index].location);
+  if (!split) return index;
+  const start = index - Number(split[2]) + 1;
+  if (start < 0 || start > index) return index;
+  for (let i = start; i < index; i++) {
+    if (source.parts[i].location !== split[1] + (i - start + 1)) return index;
+  }
+  return start;
+}
+
+// A manual entry stores a copy of its bibliography line, not source text.
+// A split BibTeX/RIS record has consecutive fragment labels from makeReference.
+export function citationParts(source: Reference, index: number) {
+  if (source.manual || !source.parts[index]) return [];
+  if (!/\.(?:bib|ris)$/i.test(source.title)) return source.parts;
+  const start = recordStart(source, index);
+  const label = source.parts[start].location;
+  let end = start + 1;
+  if (label.endsWith(' · 1')) {
+    while (source.parts[end]?.location === label.slice(0, -1) + (end - start + 1)) end++;
+  }
+  return source.parts.slice(start, end);
+}
+
+// Match UTF-16 offsets in the manuscript, never a field's display label or
+// the source of a formula. Only numbers confirmed in this paper are links.
+export function citationMarkers(block: Block, numbers: ReadonlySet<number>) {
+  const markers: { start: number; end: number; number: number }[] = [];
+  if (!numbers.size) return markers;
+  let i = 0;
+  for (const match of block.text.matchAll(/\[([1-9]\d{0,5})\]/gu)) {
+    const number = Number(match[1]);
+    if (!numbers.has(number)) continue;
+    const start = match.index;
+    const end = start + match[0].length;
+    while (block.guards[i]?.end <= start) i++;
+    if (block.guards[i]?.start < end) continue;
+    markers.push({ start, end, number });
+  }
+  return markers;
 }
 
 export function detailsFrom(source?: Reference, index = 0): Details {
@@ -97,22 +135,43 @@ export function withMarker(target: Target, n: number) {
   const tail = text.match(/[。！？；，、.,!?:;\s]*$/u)?.[0] ?? '';
   const prefix = text.slice(0, text.length - tail.length);
   const marker = '[' + n + ']';
-  return prefix.endsWith(marker) ? text : prefix + marker + tail;
+  // The author may have selected up to, but not including, existing markers.
+  const following = !tail && target.block.text.slice(target.end).match(/^(?:\[\d{1,6}\])+/u)?.[0];
+  if (following && following.includes(marker)) return text;
+  const previous = prefix.lastIndexOf(marker);
+  if (previous >= 0 && /^(?:\[\d{1,6}\])+$/u.test(prefix.slice(previous))) return text;
+  // A bracket immediately adjoining a TeX command is parsed as an optional
+  // argument on reopen. Keep the ordinary citation outside that guard.
+  const last = target.guards.at(-1);
+  const separate =
+    target.block.latex && prefix.endsWith('⟧') && last?.label.startsWith('\\') && last.type !== 'math';
+  return prefix + (separate ? ' ' : '') + marker + tail;
+}
+
+export function citationPreview(target: Target | undefined, n: number) {
+  if (!target) return { reason: '先选中要标注的原文，才能插入引用。' };
+  const { text } = target.block;
+  const left = text.slice(Math.max(0, target.end - 7), target.end);
+  if (/\[\d{0,6}$/u.test(left) && /^\d{0,6}\]/u.test(text.slice(target.end)))
+    return { reason: '选文在编号中间结束，请重新选中完整的文字。' };
+  const candidate = withMarker(target, n);
+  const reason =
+    candidate === target.original ? '选文末尾已有此编号。' : checkCandidate(target, candidate);
+  return { candidate, reason };
+}
+
+export function referenceDetails(entry: Citation) {
+  return [
+    entry.author,
+    entry.title,
+    [entry.publication, entry.year].filter(Boolean).join(', '),
+    entry.doi && 'DOI ' + entry.doi,
+  ]
+    .filter(Boolean)
+    .join('. ');
 }
 export function referenceText(entry: Citation) {
-  return (
-    '[' +
-    entry.number +
-    '] ' +
-    [
-      entry.author,
-      entry.title,
-      [entry.publication, entry.year].filter(Boolean).join(', '),
-      entry.doi && 'DOI ' + entry.doi,
-    ]
-      .filter(Boolean)
-      .join('. ')
-  );
+  return '[' + entry.number + '] ' + referenceDetails(entry);
 }
 
 // This export is a portable list of confirmed fields. It never interpolates

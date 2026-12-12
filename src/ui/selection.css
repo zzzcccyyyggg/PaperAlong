@@ -1,0 +1,266 @@
+.selection-tools {
+  position: fixed;
+  display: flex;
+  z-index: 3;
+  gap: 2px;
+  align-items: center;
+  padding: 5px;
+  background: white;
+  color: var(--text);
+  border: 1px solid #dde4df;
+  border-radius: 12px;
+  box-shadow:
+    0 4px 20px #11291d1a,
+    0 2px 3px #142e2409;
+  font:
+    13px/1.45 -apple-system,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+}
+.selection-tools i {
+  width: 1px;
+  height: 17px;
+  background: var(--line);
+  margin: 0 3px;
+}
+.selection-tools button {
+  gap: 5px;
+  padding: 7px 9px;
+}
+.selection-tools button:first-child {
+  background: var(--sage);
+  color: var(--green);
+}
+.selection-tools button:last-child {
+  padding-inline: 5px;
+  color: var(--muted);
+}
+.selection-tools svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+dialog.quick-ai {
+  position: fixed;
+  width: min(440px, 95vw);
+  max-height: calc(100dvh - 172px);
+  background: white;
+  border: 1px solid #d7e2da;
+  border-radius: 14px;
+  box-shadow:
+    0 8px 45px #11291d24,
+    0 2px 6px #11291d10;
+  margin: 0;
+  inset: auto;
+}
+.quick-ai::backdrop {
+  background: #13251c0a;
+}
+.quick-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  max-height: inherit;
+}
+.quick-ai header,
+.quick-prompts,
+.quick-form > div,
+.quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.quick-ai header {
+  color: var(--green);
+}
+.quick-ai header strong {
+  white-space: nowrap;
+  margin-right: 6px;
+  font-size: 14px;
+}
+.quick-ai select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  border: none;
+  border-radius: 6px;
+  background: var(--faint);
+  padding: 5px;
+  color: var(--text);
+}
+.quick-ai button {
+  padding: 6px 8px;
+  gap: 4px;
+}
+.quick-ai header button {
+  padding: 5px;
+  color: var(--muted);
+}
+.quick-text {
+  overflow: auto;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.quick-text blockquote {
+  border-radius: 3px;
+  padding: 7px 12px;
+  background: #f4f7f3;
+  max-height: 5.8em;
+  font: 15px/1.65 var(--serif);
+  margin: 0;
+  color: var(--text);
+  border-left: 2px solid #86ae9c;
+}
+.quick-text section,
+.quick-text p {
+  margin-top: 10px;
+  white-space: pre-wrap;
+}
+.quick-text b {
+  font-size: 12px;
+  color: var(--muted);
+}
+.quick-text .difference {
+  margin: 2px 0 10px;
+}
+.quick-actions {
+  justify-content: flex-end;
+}
+.quick-actions button:first-child {
+  margin-right: auto;
+  color: var(--muted);
+}
+.quick-actions .main-btn {
+  padding: 6px 12px;
+}
+.quick-prompts {
+  gap: 3px;
+}
+.quick-prompts button {
+  color: var(--muted);
+}
+.quick-prompts button[aria-pressed='true'] {
+  background: var(--sage);
+  color: var(--green);
+  font-weight: 600;
+}
+.quick-form {
+  border: 1px solid #d1ded7;
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+.quick-form:focus-within {
+  border-color: #79a894;
+  box-shadow: 0 0 0 2px #51967d12;
+}
+.quick-form textarea {
+  width: 100%;
+  outline: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  line-height: 1.65;
+  font-size: 14px;
+  resize: none;
+}
+.quick-form > div {
+  color: var(--muted);
+  font-size: 12px;
+}
+.quick-form > div button:first-child {
+  display: block;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 2px;
+  max-width: 38%;
+}
+.quick-form > div span {
+  white-space: nowrap;
+  margin-right: auto;
+}
+.quick-form .main-btn {
+  padding: 6px;
+  border-radius: 50%;
+}
+.quick-form > div svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 850px) {
+  .selection-tools {
+    display: none;
+  }
+  .paper .touch-tools {
+    gap: 1px;
+    padding: 5px;
+    width: min(420px, calc(100vw - 16px));
+    justify-content: space-around;
+  }
+  .paper .touch-tools button {
+    font-size: 13px;
+    padding: 6px 8px;
+    gap: 4px;
+    min-width: 36px;
+  }
+  .paper .touch-tools .dismiss {
+    min-width: 28px;
+    padding-inline: 3px;
+  }
+  :root dialog.quick-ai[open] {
+    inset: auto 0 max(0px, calc(100% - var(--visual-height, 100dvh) - var(--visual-top, 0px)));
+    margin: 0 auto;
+    border-radius: 16px 16px 0 0;
+    max-height: calc(var(--visual-height, 100dvh) - 14px);
+    width: min(100vw, 520px);
+  }
+  .quick-ai::backdrop {
+    background: #13251c30;
+  }
+  .quick-body {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .quick-form textarea {
+    font-size: 16px;
+  }
+  .quick-ai .quick-text {
+    min-height: 48px;
+  }
+  :root[data-short-viewport] .quick-body {
+    gap: 5px;
+    padding: 6px 10px;
+  }
+  :root[data-short-viewport] .quick-form textarea {
+    height: 40px;
+  }
+}
+@media (max-width: 400px) {
+  .paper .touch-tools button:not(.dismiss) {
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 8px;
+    height: 48px;
+    min-width: 44px;
+    font-size: 12px;
+  }
+  .quick-form > div {
+    gap: 2px;
+  }
+  .quick-ai header {
+    gap: 3px;
+  }
+}
+
+body:has(dialog[open]) .touch-tools,
+body:has(dialog[open]) .selection-tools {
+  display: none;
+}
+@media (max-width: 365px) {
+  .quick-form > div button:first-child {
+    max-width: 24%;
+  }
+}

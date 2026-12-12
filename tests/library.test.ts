@@ -31,6 +31,7 @@ test('automatic retrieval ranks local Chinese and Latin passages, with bounded e
   assert.deepEqual(hits('Does the study mention POLLINATORS?'), ['第 3 页']);
   assert.deepEqual(hits('AI'), []);
   assert.deepEqual(hits('修改语法', '昼夜温差导致幼苗发育迟缓。'), []);
+  assert.deepEqual(hits('在原意基础上适当扩写，补足推理衔接。', '昼夜温差导致幼苗发育迟缓。'), []);
   assert.deepEqual(hits('请梳理项目中的文献'), ['第 3 页', '第 1 段']);
   assert.equal(
     retrieve(

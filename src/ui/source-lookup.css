@@ -1,0 +1,121 @@
+.line .citation-marker {
+  color: var(--green);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: #6c9f91;
+  text-underline-offset: 0.17em;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.citation-marker:hover,
+.citation-marker:focus-visible {
+  outline: 2px solid #b1d3c6;
+  background-color: var(--sage);
+}
+dialog:has(.source-lookup) {
+  width: min(550px, 92vw);
+}
+.source-lookup {
+  overflow-wrap: anywhere;
+}
+.source-lookup .finder-search {
+  padding: 0;
+  border: 0;
+  margin-bottom: 10px;
+}
+.source-details,
+.quick-citations {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.source-details {
+  max-height: 23dvh;
+  margin-bottom: 12px;
+}
+.source-details strong {
+  display: block;
+  font-size: 17px;
+  line-height: 1.55;
+  margin-bottom: 6px;
+}
+.source-details p {
+  color: var(--text);
+  margin-top: 0;
+  font-size: 13px;
+}
+.source-lookup .hint {
+  margin-block: 10px;
+}
+.source-position {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  color: var(--green);
+  font-size: 13px;
+}
+.source-position strong {
+  margin-right: auto;
+  line-height: 1.5;
+}
+.source-position button {
+  min-height: 38px;
+}
+.source-position span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.source-lookup .part-text,
+.source-preview {
+  border-radius: 9px;
+  background: var(--faint);
+  padding: 12px 14px;
+}
+.source-preview {
+  margin-top: 12px;
+  font-family: var(--serif);
+  color: var(--text);
+}
+.source-preview mark {
+  color: var(--green);
+  font-weight: bold;
+  border-radius: 4px;
+  padding-inline: 2px;
+  background: #d6ebdf;
+}
+.quick-citations {
+  max-height: clamp(115px, calc(var(--visual-height, 100dvh) - 352px), 35dvh);
+}
+.quick-citations button {
+  display: flex;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+  line-height: 1.6;
+}
+.quick-citations button[aria-pressed] {
+  align-items: baseline;
+  justify-content: flex-start;
+}
+.quick-citations button b {
+  flex: none;
+  color: var(--green);
+}
+.quick-citations button[aria-pressed='true'] {
+  background: var(--sage);
+  color: var(--green);
+}
+.quick-citations button svg {
+  margin-left: auto;
+  align-self: center;
+}
+.source-lookup .dialog-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+@media (max-width: 365px) {
+  .source-lookup .dialog-actions button {
+    padding-inline: 8px;
+  }
+}

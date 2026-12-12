@@ -142,19 +142,6 @@ dialog:has(.projects) {
 .cloud-trigger small {
   display: none;
 }
-.projects.add-text textarea,
-.projects.add-text textarea:focus {
-  border: 0;
-  box-shadow: none;
-  font: 17px/1.85 var(--serif);
-  padding: 4px;
-  margin-bottom: 8px;
-}
-.add-text blockquote {
-  margin-bottom: 8px;
-  font-size: 13px;
-  max-height: 74px;
-}
 .append-text {
   font:
     13px/1.4 system-ui,
@@ -214,14 +201,10 @@ dialog:has(.projects) {
   .projects .project-buttons button {
     padding-inline: 10px;
   }
-  .projects.add-text textarea {
-    max-height: calc(var(--visual-height, 100dvh) - 268px);
-  }
 }
 @media (max-width: 410px) {
   .top:has(.cloud-trigger) .brand,
-  .toolbar:has(.draft-hub) .switch svg,
-  .add-text .project-buttons svg {
+  .toolbar:has(.draft-hub) .switch svg {
     display: none;
   }
   .toolbar,
@@ -270,16 +253,4 @@ dialog:has(.projects) {
   .projects .project-buttons button {
     padding-inline: 6px;
   }
-}
-:root[data-short-viewport] .add-text blockquote {
-  display: none;
-}
-:root[data-short-viewport] .projects.add-text {
-  padding-block: 6px;
-}
-:root[data-short-viewport] .projects.add-text textarea {
-  max-height: calc(var(--visual-height, 100dvh) - 166px);
-}
-:root[data-short-viewport] .add-text .project-buttons {
-  margin-top: 6px;
 }

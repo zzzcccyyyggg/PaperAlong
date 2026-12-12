@@ -212,6 +212,22 @@ try {
   assert.match(await desktop.locator('.excerpt p').innerText(), /热舒适度/);
   await click(desktop, '清除正文搜索');
   await saved(desktop);
+  // A live direct edit travels as a draft until the paragraph is confirmed.
+  await click(desktop, '直写');
+  const editing = desktop.locator('.paper .line').nth(3);
+  const original = await editing.textContent();
+  await editing.click();
+  const typed = '从正文直接输入的云端草稿。';
+  await fillAndWait(desktop, '直写正文', typed);
+  await desktop.reload();
+  await click(desktop, '续写');
+  assert.equal(await desktop.getByLabel('修改文字').inputValue(), typed);
+  assert.equal(await editing.textContent(), original);
+  await click(desktop, '应用修改');
+  await saved(desktop);
+  await desktop.reload();
+  await editing.getByText(typed, { exact: true }).waitFor();
+  console.log('✓ direct text saved first as a recoverable draft, then as confirmed manuscript text');
   const fresh = await desktop.context().newPage();
   const reads = [];
   fresh.on('request', (r) => {

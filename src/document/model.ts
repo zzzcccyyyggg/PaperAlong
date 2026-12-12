@@ -1,3 +1,5 @@
+import { editedStyles } from './wordChanges.ts';
+
 export type Span = { start: number; end: number };
 export interface Guard extends Span {
   label: string;
@@ -6,11 +8,23 @@ export interface Guard extends Span {
   picture?: { mime: string; bytes: Uint8Array };
 }
 
+export interface RunStyle extends Span {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  vertical?: 'super' | 'sub';
+}
+
 export interface Block {
   id: string;
   kind: 'title' | 'heading' | 'subheading' | 'prose' | 'caption' | 'cell' | 'subtitle';
   text: string;
   guards: Guard[];
+  // Presentation only. Run boundaries never add model offsets or guard tokens.
+  styles?: RunStyle[];
+  alignment?: 'left' | 'right' | 'center' | 'justify';
+  firstLineEm?: number;
   readonly?: string;
   latex?: boolean;
   noInsert?: boolean;
@@ -81,7 +95,12 @@ export function checkCandidate(target: Target, candidate: string): string | unde
   }
 }
 
-export function applyCandidate(block: Block, target: Target, candidate: string): Block {
+export function applyCandidate(
+  block: Block,
+  target: Target,
+  candidate: string,
+  original = block,
+): Block {
   if (target.block !== block) throw new Error('这段原文已经变化。请重新选择，以免覆盖最新内容。');
   const error = checkCandidate(target, candidate);
   if (error) throw new Error(error);
@@ -102,7 +121,11 @@ export function applyCandidate(block: Block, target: Target, candidate: string):
     if (g.start >= target.end) guards.push({ ...g, start: g.start + shift, end: g.end + shift });
   }
   text += block.text.slice(target.end);
-  return { ...block, text, guards };
+  const after = { ...block, text, guards };
+  // Base formatting on the same source as DOCX export and private workspace
+  // recovery, even after several edits or a replacement of an entire run.
+  if (original.styles) after.styles = editedStyles(original, after);
+  return after;
 }
 
 export type Edit = { before: Target; after: Target; structural?: true };
@@ -239,7 +262,7 @@ export class Manuscript {
     const index = this.indices.get(target.block.id);
     if (index == null) throw new Error('找不到原文，请重新选择。');
     const before = this.blocks[index];
-    const after = applyCandidate(before, target, text);
+    const after = applyCandidate(before, target, text, this.original(before));
     if (before.text === after.text) {
       this.lastEdit = undefined;
       return before;

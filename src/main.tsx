@@ -62,7 +62,13 @@ import {
   type Note,
   type Session,
 } from './workspace/session';
-import { Reader, Original } from './ui/Reader';
+import { Reader, Original, textRange } from './ui/Reader';
+import { useDirect } from './ui/useDirect';
+import { DirectBar } from './ui/Direct';
+import { QuickAssistant, type QuickAction } from './ui/SelectionTools';
+import { SourceLookup } from './ui/SourceLookup';
+import { Library } from './ui/Library';
+import { ordered } from './workspace/citations';
 import { Assistant, EditDialog } from './ui/Assistant';
 import { Dialog, download } from './ui/shared';
 import { readingPlace, restorePlace } from './ui/readingPlace';
@@ -85,6 +91,9 @@ import './ui/workbench.css';
 
 type Panel = 'assistant' | 'notes' | 'records';
 type Modal =
+  | 'lookup'
+  | 'library'
+  | 'quick'
   | 'projects'
   | 'resume'
   | 'new'
@@ -385,6 +394,8 @@ function Workspace({
         }
       : undefined,
   );
+  const [lookup, setLookup] = useState<{ number: number; passage: string }>();
+  const [action, setAction] = useState<QuickAction>('ask');
   const [insertAt, setInsertAt] = useState(book.blocks.at(-1)!.id);
   const unexported = useRef(fresh && !initial);
   const [note, setNote] = useState('');
@@ -486,6 +497,44 @@ function Workspace({
   const current = selection?.block;
   const writing = selection ? drafts.find(selection) : undefined;
   const inlineEditing = modal === 'edit' && !!selection && !current?.cell;
+  const select = useCallback((value?: Target) => {
+    setSelection((previous) => (sameTarget(previous, value) ? previous : value));
+    if (!value) window.getSelection()?.removeAllRanges();
+  }, []);
+  function quick(action: QuickAction) {
+    setAction(action);
+    setHandoff(undefined);
+    setModal('quick');
+  }
+  const direct = useDirect({
+    book,
+    drafts,
+    keep: keepDraft,
+    select,
+    write,
+    changed: () => afterChange(false, false, undefined, true),
+    append: composition
+      ? undefined
+      : (id) => {
+          setInsertAt(id);
+          setModal('insert');
+        },
+    ask: () => quick('ask'),
+    tip: setMessage,
+  });
+  const locked = inlineEditing || !!direct.editor;
+  const sources = useMemo(
+    () => ({
+      numbers: new Set(ordered(discussions.library).map(({ entry }) => entry.number)),
+      open: (number: number, block: Block) => {
+        if (locked) return;
+        select(targetFor(block));
+        setLookup({ number, passage: targetFor(block).original });
+        setModal('lookup');
+      },
+    }),
+    [discussions.library, locked],
+  );
   const sampleProposal =
     demo && !writing && !version && current === book.blocks[4] && selection?.original === current?.text;
   const headings = useMemo(
@@ -518,6 +567,11 @@ function Workspace({
     return () => clearTimeout(id);
   }, [message]);
   function unsaved() {
+    if (
+      direct.editor &&
+      (direct.editor.typing.composing || direct.editor.typing.value.length > MAX_SELECTION * 2)
+    )
+      return true;
     if (queue) return queue.unsaved || modal === 'note';
     return (
       book.dirty ||
@@ -571,10 +625,6 @@ function Workspace({
     return () => area.removeEventListener('scroll', update);
   }, [headings, preview]);
 
-  const select = useCallback((value?: Target) => {
-    setSelection((previous) => (sameTarget(previous, value) ? previous : value));
-    if (!value) window.getSelection()?.removeAllRanges();
-  }, []);
   const multiple = useCallback(() => {
     setSelection(undefined);
     setMessage('请在一个段落内划选文字');
@@ -726,7 +776,7 @@ function Workspace({
       setModal('note');
     }
   }
-  function afterChange(accepted = false, keepSide = false, next?: Target) {
+  function afterChange(accepted = false, keepSide = false, next?: Target, stay = false) {
     const edit = book.lastEdit;
     if (!edit) return;
     setHandoff(undefined);
@@ -745,7 +795,7 @@ function Workspace({
     setModal(next ? 'writer' : null);
     refresh((v) => v + 1);
     window.getSelection()?.removeAllRanges();
-    if (!next) go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
+    if (!next && !stay) go(edit.after.block.id, keepSide ? true : 'nearest', keepSide);
   }
   function apply(text: string, accepted = false) {
     if (!selection) return;
@@ -869,6 +919,7 @@ function Workspace({
         e.target instanceof HTMLInputElement
       )
         return;
+      if (direct.editor) return;
       if (inlineEditing) {
         if (e.key === 'Escape') cancelInline();
         return;
@@ -881,6 +932,11 @@ function Workspace({
       if (e.key === 'Escape') {
         if (isMobile()) setRight(false);
         if (innerWidth <= 1090) setLeft(false);
+      }
+      if (e.altKey && e.key.toLowerCase() === 'k' && selection && !preview) {
+        e.preventDefault();
+        quick('ask');
+        return;
       }
       if (e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
@@ -925,7 +981,7 @@ function Workspace({
 
   return (
     <div className={'shell' + (left ? ' show-left' : '') + (right ? ' show-right' : '')}>
-      <header className="top" inert={inlineEditing}>
+      <header className="top" inert={locked}>
         <button
           className="mobile-only icon-btn"
           onClick={() => {
@@ -1016,7 +1072,7 @@ function Workspace({
       {left && (
         <button aria-label="收起目录" className="scrim left-scrim" onClick={() => setLeft(false)} />
       )}
-      <nav className="outline" inert={inlineEditing} aria-label="文稿大纲">
+      <nav className="outline" inert={locked} aria-label="文稿大纲">
         <div className="pane-heading">
           <span>
             <List />
@@ -1077,96 +1133,119 @@ function Workspace({
       </nav>
 
       <section className="canvas">
-        <div className="toolbar" inert={inlineEditing}>
-          {!left && (
-            <button
-              title="显示目录"
-              aria-label="显示目录"
-              className="not-mobile"
-              onClick={() => setLeft(true)}
-            >
-              <PanelLeft />
-            </button>
-          )}
-          <div className="switch">
-            <button aria-pressed={!preview} onClick={() => preview && layout()}>
-              <BookOpen />
-              正文
-            </button>
-            <button aria-pressed={!!preview} onClick={() => !preview && layout()}>
-              <FileText />
-              {isWord ? '版式' : '源码'}
-            </button>
-          </div>
-          <div className="tools">
-            {!preview && (
-              <>
-                <button
-                  className={'add-paragraph' + (composition ? ' pending-text' : '')}
-                  aria-label={composition ? '续写新段落' : '新增段落'}
-                  title={composition ? '继续未完成的新段落' : '在所选段落后添加，未选中时加到文末'}
-                  onClick={() => startInsertion()}
-                >
-                  <Plus />
-                  <span>{composition ? '续写新段' : '加段'}</span>
-                </button>
-                {drafts.items.length > 0 && (
-                  <button
-                    className="draft-hub"
-                    aria-label="查看写作草稿"
-                    onClick={() => {
-                      side('records');
-                      setShowDrafts(true);
-                    }}
-                  >
-                    草稿 {drafts.items.length}
-                  </button>
-                )}
-                <button
-                  className="read-settings"
-                  title="阅读设置"
-                  aria-label="阅读设置"
-                  onClick={() => setModal('preferences')}
-                >
-                  Aa
-                </button>
-                <i />
-                <button className="not-mobile" disabled={!current} onClick={annotate}>
-                  <Highlighter />
-                  笔记
-                </button>
-                <button
-                  className="not-mobile"
-                  title="编辑选文 (F2)"
-                  disabled={!current || !!current.readonly}
-                  onClick={() => edit()}
-                >
-                  <PencilLine />
-                  {writing ? '续写' : '编辑'}
-                </button>
-                <button
-                  className="not-mobile"
-                  aria-label="专注写作"
-                  title="专注写作 (Shift+F2)"
-                  disabled={!current || !!current.readonly}
-                  onClick={() => edit(true)}
-                >
-                  <Maximize2 />
-                </button>
-              </>
+        {direct.editor ? (
+          <DirectBar editor={direct.editor} status={status} />
+        ) : (
+          <div className="toolbar" inert={locked}>
+            {!left && (
+              <button
+                title="显示目录"
+                aria-label="显示目录"
+                className="not-mobile"
+                onClick={() => setLeft(true)}
+              >
+                <PanelLeft />
+              </button>
             )}
-            <button className="mobile-only" onClick={() => side()} aria-label="打开助手">
-              <Sparkles />
-            </button>
-            <button
-              className="not-mobile"
-              aria-label={right ? '收起助手' : '显示助手'}
-              onClick={() => setRight(!right)}
-            >
-              <PanelRight />
-            </button>
+            <div className="switch">
+              <button
+                aria-pressed={!preview && !direct.enabled}
+                onClick={() => {
+                  direct.setEnabled(false);
+                  if (preview) layout();
+                }}
+              >
+                <BookOpen />
+                正文
+              </button>
+              <button
+                aria-pressed={!preview && direct.enabled}
+                title="点正文直接输入，切段时应用"
+                onClick={() => {
+                  if (preview) layout();
+                  direct.setEnabled(true);
+                  select();
+                  setMessage('点正文直接输入，切段时应用修改');
+                }}
+              >
+                <PencilLine />
+                直写
+              </button>
+              <button aria-pressed={!!preview} onClick={() => !preview && layout()}>
+                <FileText />
+                {isWord ? '版式' : '源码'}
+              </button>
+            </div>
+            <div className="tools">
+              {!preview && (
+                <>
+                  <button
+                    className={'add-paragraph' + (composition ? ' pending-text' : '')}
+                    aria-label={composition ? '续写新段落' : '新增段落'}
+                    title={composition ? '继续未完成的新段落' : '在所选段落后添加，未选中时加到文末'}
+                    onClick={() => startInsertion()}
+                  >
+                    <Plus />
+                    <span>{composition ? '续写新段' : '加段'}</span>
+                  </button>
+                  {drafts.items.length > 0 && (
+                    <button
+                      className="draft-hub"
+                      aria-label="查看写作草稿"
+                      onClick={() => {
+                        side('records');
+                        setShowDrafts(true);
+                      }}
+                    >
+                      草稿 {drafts.items.length}
+                    </button>
+                  )}
+                  <button
+                    className="read-settings"
+                    title="阅读设置"
+                    aria-label="阅读设置"
+                    onClick={() => setModal('preferences')}
+                  >
+                    Aa
+                  </button>
+                  <i />
+                  <button className="not-mobile" disabled={!current} onClick={annotate}>
+                    <Highlighter />
+                    笔记
+                  </button>
+                  <button
+                    className="not-mobile"
+                    title="编辑选文 (F2)"
+                    disabled={!current || !!current.readonly}
+                    onClick={() => edit()}
+                  >
+                    <PencilLine />
+                    {writing ? '续写' : '编辑'}
+                  </button>
+                  <button
+                    className="not-mobile"
+                    aria-label="专注写作"
+                    title="专注写作 (Shift+F2)"
+                    disabled={!current || !!current.readonly}
+                    onClick={() => edit(true)}
+                  >
+                    <Maximize2 />
+                  </button>
+                </>
+              )}
+              <button className="mobile-only" onClick={() => side()} aria-label="打开助手">
+                <Sparkles />
+              </button>
+              <button
+                className="not-mobile"
+                aria-label={right ? '收起助手' : '显示助手'}
+                onClick={() => setRight(!right)}
+              >
+                <PanelRight />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
         {preview ? (
           <Original data={preview} tex={!isWord} />
         ) : (
@@ -1177,6 +1256,14 @@ function Workspace({
           >
             <Reader
               blocks={book.blocks}
+              direct={direct.editor}
+              startDirect={direct.start}
+              sources={sources}
+              onQuick={quick}
+              onCite={() => {
+                setLookup(undefined);
+                setModal('lookup');
+              }}
               editor={
                 inlineEditing && selection
                   ? {
@@ -1208,9 +1295,13 @@ function Workspace({
           <span>
             {preview
               ? '只读预览'
-              : selection
-                ? '已选 ' + displayText(selection).length + ' 字'
-                : '点选段落或划选文字'}
+              : direct.enabled
+                ? direct.editor
+                  ? '正在直写 · ' + direct.editor.typing.value.length + ' 字'
+                  : '点正文直接输入，划选可提问'
+                : selection
+                  ? '已选 ' + displayText(selection).length + ' 字'
+                  : '点选段落或划选文字'}
           </span>
         </div>
       </section>
@@ -1218,7 +1309,7 @@ function Workspace({
       {right && (
         <button aria-label="收起助手" className="scrim right-scrim" onClick={() => setRight(false)} />
       )}
-      <aside className="sidebar" inert={inlineEditing} aria-label="改稿工具">
+      <aside className="sidebar" inert={locked} aria-label="改稿工具">
         <div className="pane-heading tab-row">
           <button aria-pressed={tab === 'assistant'} onClick={() => setTab('assistant')}>
             <Sparkles />
@@ -1323,6 +1414,46 @@ function Workspace({
           </section>
         )}
       </aside>
+      {modal === 'quick' && selection && (
+        <QuickAssistant
+          target={selection}
+          range={textRange}
+          discussions={discussions}
+          sample={sampleProposal}
+          model={model}
+          initial={action}
+          close={() => setModal(null)}
+          setup={() => setModal(profile.enabled && !profile.user ? 'projects' : 'settings')}
+          full={() => {
+            setModal(null);
+            side();
+          }}
+          apply={(text) => apply(text, true)}
+          write={transferSuggestion}
+        />
+      )}
+      {modal === 'lookup' && (
+        <SourceLookup
+          number={lookup?.number}
+          passage={lookup?.passage}
+          library={discussions.library}
+          target={selection}
+          onCite={(value) => apply(value)}
+          onLibrary={() => setModal('library')}
+          close={() => setModal(null)}
+        />
+      )}
+      {modal === 'library' && (
+        <Library
+          discussions={discussions}
+          target={selection}
+          blocks={book.blocks}
+          onCite={(value) => apply(value)}
+          onBibliography={bibliography}
+          preview={false}
+          close={() => setModal(null)}
+        />
+      )}
       {modal === 'resume' && (
         <Resume
           items={items}

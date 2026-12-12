@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Compatibility notes](docs/compatibility.md) · [Contributing](CONTRIBUTING.md)
 
-Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.6.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
+Read an academic paper, ask a question about a sentence, and choose which edits to keep. PaperAlong runs on desktop and mobile browsers. The 0.7.0 preview has a Simplified Chinese interface and supports DOCX and single UTF-8 LaTeX files.
 
 ![Desktop workspace with an outline, manuscript and a proposed edit](docs/desktop.png)
 
@@ -26,6 +26,14 @@ Open [the local workspace](http://127.0.0.1:4173). The server listens on loopbac
 
 For an offline edition, run `npm run portable` after installing dependencies. Open `portable/PaperAlong.html` in a browser. The file includes the sample, document engine, math fonts and notices. It disables remote model requests.
 
+## Write directly in the manuscript
+
+![Selecting text opens a toolbar beside the passage](docs/selection.png)
+
+Choose **直写** and click where you want to type. Moving to another paragraph by clicking or pressing Tab commits the previous edit, as does **完成** or `Ctrl / ⌘ + Enter`. Escape cancels the edit. Each committed paragraph has one undo step. Cloud projects keep a draft until you confirm. Press Enter at the end of an eligible paragraph to add text. Use **加段** for multi-paragraph paste. Eligible paragraphs containing protected objects and paragraphs with an existing draft open in the focus editor.
+
+Select a phrase in the reading view and choose **问 AI**, **润色** or **扩写**. On mobile use **润色**, or press `Alt + K` on desktop. Choose a conversation in the card and preview the request before sending. **采纳** applies a suggestion. **先改一改** opens it in the focus editor. Asking from inside a direct edit commits your typing first.
+
 ## Start a paper and sync a project
 
 Choose **新建论文** and enter a title for a new DOCX or LaTeX document. Add optional text, one paragraph per line. Use **加段** or the plus icon after selecting a writable paragraph, or add text at the end. A batch of paragraphs is one undo step. Word supports tracked paragraph insertions. The TeX exporter escapes new prose.
@@ -41,6 +49,8 @@ Search by name or filter for unfinished drafts and pending proposals. The index 
 Use **继续写作** in the outline or `Alt + J` to resume drafts, suggestions and notes. Search manuscript text with `Ctrl / ⌘ + Shift + F`. Use **带入写作** to edit a proposal as a working draft, **查找对话** to search the current conversation, and **发送预览** to inspect the context before sending to a configured model.
 
 ## Write on a phone
+
+The focus editor and the new paragraph editor share cursor controls, paired punctuation and local undo. **添加并继续** keeps the keyboard focused and starts a new typing history.
 
 <p align="center">
   <img src="docs/phone-writing.png" width="31%" alt="Focus editor and local undo">
@@ -80,6 +90,8 @@ On a phone use a browser that can open local HTML files or host the app behind a
 For manual transfer, choose **导出副本 → 保存私人工作稿**. Transfer the resulting `.paperalong` file and load it with **打开论文**. Reading position is restored approximately within the paragraph. Saving and transfer are manual. This private file is **unencrypted** and includes the original document, edits, notes, conversations, candidates, drafts and extracted reference text. The source reference files and pending attachment selections are excluded. Version 0.2.0 workspaces open with a separate conversation for each previous passage. Keep it private. It excludes service credentials, pending replies and the previous undo stack.
 
 ## Work with sources
+
+Choose **引用** on the selection toolbar to find and insert a saved reference. Select a numbered marker such as `[1]` to inspect the matching project entry. Search and navigate extracted passages in that source. Related passages are ranked locally and need verification. BibTeX and RIS lookups stay within the cited record. Manual entries have no source text. Number matching also picks up manually typed markers with the same number. Native citation fields remain protected.
 
 ![Choose individual excerpts from a local library](docs/library.png)
 

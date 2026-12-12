@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { Check, FilePlus2, Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useWritingPad, HistoryButtons, WritingPanel, WritingTools } from './WritingPad';
+import { WritingHistory } from './writingHistory';
+import { ArrowLeft, Check, FilePlus2, Plus } from 'lucide-react';
 import { createDocument } from '../document/create';
 import { Manuscript, displayText, targetFor, type Block } from '../document/model';
 import { Discussions } from '../workspace/discussions';
@@ -132,7 +134,18 @@ export function AddText({
   status?: string;
 }) {
   const [error, setError] = useState('');
+  const start = useMemo(() => {
+    const at = { value, start: value.length, end: value.length };
+    return { ...at, history: new WritingHistory(at) };
+  }, [block]);
+  const pad = useWritingPad(start, (area) => {
+    if (area.value !== value) change(area.value);
+    setError('');
+  });
+  const count = pad.value.split(/[\r\n\u2028\u2029]+/u).filter((s) => s.trim()).length;
+  const enabled = !pad.inIME && count > 0;
   function apply(again = false) {
+    if (!enabled || pad.composing.current) return;
     try {
       insert(again);
       setError('');
@@ -141,57 +154,49 @@ export function AddText({
     }
   }
   return (
-    <Dialog title="新增段落" close={close}>
-      <div className="projects add-text">
-        <blockquote>{displayText(targetFor(block)).slice(-110)}</blockquote>
+    <WritingPanel name="新增段落" pad={pad} close={close} apply={() => apply()}>
+      <header className="writer-head">
+        <button disabled={pad.inIME} onClick={close}>
+          <ArrowLeft />
+          收起
+        </button>
+        <strong>新增段落</strong>
+        <HistoryButtons pad={pad} />
+      </header>
+      <div className="writer-meta">
+        <span>{status || '收起后暂存在本页'}</span>
+        <span className="writer-count">
+          {count} 段 · {Array.from(pad.value).length} 字
+        </span>
+      </div>
+      <div className="writer-field">
+        <p className="writer-surround writer-previous">
+          <b>接在此段后</b>
+          {displayText(targetFor(block)).slice(-110)}
+        </p>
         <textarea
+          {...pad.props}
           aria-label="新段落正文"
           placeholder="接着写下去，换行可添加多段…"
-          rows={9}
-          autoFocus
           maxLength={32000}
-          value={value}
-          onChange={(e) => {
-            change(e.target.value);
-            setError('');
-          }}
-          onKeyDown={(e) => {
-            if (
-              !e.nativeEvent.isComposing &&
-              (e.metaKey || e.ctrlKey) &&
-              e.key === 'Enter' &&
-              value.trim()
-            )
-              apply();
-          }}
         />
-        <small>
-          {status || '关闭后暂存在本页'} ·{' '}
-          {
-            value
-              .trim()
-              .split(/\n/)
-              .filter((s) => s.trim()).length
-          }{' '}
-          段 · {value.length} 字
-        </small>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="project-buttons">
-          <button onClick={close}>收起</button>
-          <button disabled={!value.trim()} className="outline-btn" onClick={() => apply(true)}>
-            <Plus />
-            添加并继续
-          </button>
-          <button disabled={!value.trim()} className="main-btn" onClick={() => apply()}>
-            <Check />
-            添加到正文
-          </button>
-        </div>
       </div>
-    </Dialog>
+      {error && (
+        <div role="alert" className="writer-warning">
+          {error}
+        </div>
+      )}
+      <WritingTools pad={pad} />
+      <footer className="writer-actions writer-add">
+        <button disabled={!enabled} onMouseDown={(e) => e.preventDefault()} onClick={() => apply(true)}>
+          <Plus />
+          添加并继续
+        </button>
+        <button disabled={!enabled} className="main-btn" onClick={() => apply()}>
+          <Check />
+          添加到正文
+        </button>
+      </footer>
+    </WritingPanel>
   );
 }

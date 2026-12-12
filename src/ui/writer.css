@@ -269,9 +269,6 @@
   .writer-actions button {
     font-size: 13px;
   }
-  .writer-symbols:not(:has(.writer-token)) {
-    display: none;
-  }
   .writer-steps {
     justify-content: center;
   }
@@ -299,9 +296,9 @@
 @media (min-width: 851px) {
   .writer-dialog[open] {
     border-radius: 16px;
-    max-height: min(830px, 90dvh);
+    max-height: min(830px, calc(var(--visual-height, 100dvh) * 0.9));
     margin: auto;
-    bottom: 0;
+    bottom: max(0px, calc(100% - var(--visual-height, 100dvh) - var(--visual-top, 0px)));
     max-width: 690px;
   }
 }
@@ -396,5 +393,31 @@
   }
   .toolbar:has(.draft-hub) .tools button {
     padding-inline: 6px;
+  }
+}
+.writer-symbols .writer-arrow {
+  color: var(--green);
+  border-color: transparent;
+  background: var(--sage);
+}
+.writer-previous {
+  margin-bottom: 12px;
+}
+.writer-previous b {
+  margin-right: 0.65em;
+  font-weight: 500;
+}
+.writer-add {
+  padding-top: 12px;
+}
+@container writer (max-height: 540px) {
+  .writer-previous {
+    margin-bottom: 5px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .writer-add {
+    padding-top: 5px;
   }
 }

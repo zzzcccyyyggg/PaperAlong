@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import { FileDown, PencilLine, Plus, Trash2 } from 'lucide-react';
-import { checkCandidate, displayText, type Block, type Target } from '../document/model';
+import { displayText, type Block, type Target } from '../document/model';
 import {
   bibtex,
+  citationPreview,
   detailsFrom,
   fields,
   keys,
   nextNumber,
   ordered,
   referenceText,
-  withMarker,
   type Citation,
   type Details,
 } from '../workspace/citations';
@@ -116,13 +116,7 @@ export function CitationEditor({
   const [error, setError] = useState('');
   const entry: Citation = { ...value, number, index };
   for (const k of keys) entry[k] = entry[k].trim();
-  const next = target && withMarker(target, number);
-  const reason =
-    !target || !next
-      ? '先选中要标注的原文，才能插入引用。'
-      : next === target.original
-        ? '选文末尾已有此编号。'
-        : checkCandidate(target, next);
+  const { candidate: next, reason } = citationPreview(target, number);
   function save(insert: boolean) {
     try {
       if (source) {
