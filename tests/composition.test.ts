@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { openHeadlessDocument, TreeDocumentStore, writeOoxmlPackage } from '@docx-editor.dev/core/store';
+import { blankDocumentBytes } from '@docx-editor.dev/core/automation';
 import { createDocument } from '../src/document/create.ts';
 import { Manuscript, targetFor, type Block } from '../src/document/model.ts';
 import { readTex } from '../src/document/tex.ts';
@@ -21,13 +22,51 @@ test('title-only documents and multiline prose start without filler in both form
     const book = new Manuscript(file);
     book.insertAfter(book.blocks[0], '首段\r\n\r\n  次段  ');
     const reopened = await openSession(file.name, book.export());
-    assert.deepEqual(reopened.book.blocks.map(text), ['论文/一', '首段', '次段']);
+    assert.deepEqual(reopened.book.blocks.map(text), ['论文/一', '首段', '', '  次段  ']);
     assert.equal(reopened.book.blocks[1].kind, 'prose');
     const second = await createDocument('标题', format, '一段\n另外一段');
     assert.deepEqual(second.blocks.map(text), ['标题', '一段', '另外一段']);
   }
   await assert.rejects(createDocument('  ', 'tex'));
   await assert.rejects(createDocument('标题', 'docx', '⟦1⟧'));
+});
+
+test('new manuscripts retain blank lines, whitespace-only lines and indentation through edits and saves', async () => {
+  for (const format of ['docx', 'tex'] as const) {
+    const file = await createDocument('论文', format, '\r\n  第一行  \n\n  \n　结尾\n');
+    const initial = ['论文', '', '  第一行  ', '', '  ', '　结尾', ''];
+    assert.deepEqual(file.blocks.map(text), initial);
+    const session = await openSession(file.name, file.export(file.blocks, false));
+    const { book } = session;
+    const blank = book.blocks[4];
+    book.replaceRange(blank, 1, blank, 1, '空行中输入');
+    book.insertAfter(book.blocks.at(-1)!, '新内容\n\n  尾行  \n');
+    const expected = [...initial, '新内容', '', '  尾行  ', ''];
+    expected[4] = ' 空行中输入 ';
+    const saved = await openSession('文稿.paperalong', saveSession(session));
+    assert.deepEqual(saved.book.blocks.map(text), expected);
+    for (const tracked of format === 'docx' ? [false, true] : [false]) {
+      const copy = await openSession(file.name, saved.book.export(tracked));
+      assert.deepEqual(copy.book.blocks.map(text), expected);
+    }
+  }
+});
+
+test('a blank Word template can be opened, filled and undone without changing the original file', async () => {
+  const bytes = blankDocumentBytes();
+  const session = await openSession('空白.docx', bytes);
+  const { book } = session;
+  assert.deepEqual(book.blocks.map(text), ['']);
+  const [empty] = book.blocks;
+  book.replaceRange(empty, 0, empty, 0, '第一行\n\n  第二行');
+  const loaded = await openSession('空白.paperalong', saveSession(session));
+  assert.deepEqual(readWord('已写.docx', loaded.book.export()).blocks.map(text), [
+    '第一行',
+    '',
+    '  第二行',
+  ]);
+  book.undo();
+  assert.deepEqual(book.export(), bytes);
 });
 
 test('insertion, edits and removal keep undo and restore tied to identity', async () => {

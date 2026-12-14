@@ -2,13 +2,37 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
-import { targetFor } from '../src/document/model.ts';
+import { checkCandidate, targetFor } from '../src/document/model.ts';
+import { replaceSelection } from '../src/document/passage.ts';
 import { openSession, saveSession } from '../src/workspace/session.ts';
 import { makeReference, readReference } from '../src/workspace/references.ts';
 import { modelMessages } from '../server/assist.mjs';
 
 const setup = () => openSession('讨论.tex', strToU8('第一段讨论原理。\n第二段附有数据。'));
 const answer = (answer: string) => Response.json({ answer });
+
+test('normalize spacing in editable proposals without altering the transcript or bypassing guards', async () => {
+  const session = await setup();
+  const target = targetFor(session.book.blocks[0]);
+  const chat = session.discussions.open(target);
+  chat.update({ input: '改写' });
+  const raw = '新句\t说明。\r\n\r\n结论。\v小结。';
+  await chat.submit(async () => answer(raw));
+  assert.equal(chat.data.history[0].answer, raw);
+  assert.equal(chat.data.proposal, '新句  说明。\n\n结论。\n小结。');
+  const copy = await openSession('论文.paperalong', saveSession(session));
+  const draft = copy.discussions.records[0];
+  assert.equal(draft.data.history[0].answer, raw);
+  replaceSelection(copy.book, targetFor(copy.book.blocks[0]), draft.data.proposal);
+  assert.deepEqual(
+    copy.book.blocks.map((b) => b.text),
+    ['新句  说明。', '', '结论。', '小结。', '第二段附有数据。'],
+  );
+  chat.update({ proposal: 'x'.repeat(11999) + '\t' });
+  assert.equal(chat.data.proposal.length, 12000);
+  chat.update({ proposal: '不合法\t⟦1⟧' });
+  assert.ok(checkCandidate(target, chat.data.proposal));
+});
 
 test('one room across selections, separate rooms on the same selection, and a bounded history', async () => {
   const session = await setup();

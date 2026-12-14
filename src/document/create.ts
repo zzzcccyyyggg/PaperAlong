@@ -1,5 +1,5 @@
 import { paragraphs, type DocumentFile } from './model.ts';
-import { escapeTex, readTex } from './tex.ts';
+import { escapeTex, readTex, texHeader, texParagraph } from './tex.ts';
 
 // The title is the first editable paragraph, even in an otherwise empty
 // manuscript. No sample sentences or hidden placeholders enter the source.
@@ -19,14 +19,14 @@ export async function createDocument(
     return createWord(filename, [title, ...body]);
   }
   const source = [
-    '% !TeX program = xelatex',
+    texHeader,
     '\\documentclass[UTF8]{ctexart}',
     '\\title{' + escapeTex(title) + '}',
     '\\date{}',
     '\\begin{document}',
     '\\maketitle',
     '',
-    ...body.map((line) => escapeTex(line) + '\n'),
+    ...body.map((line) => texParagraph(line) + '\n'),
     '\\end{document}',
     '',
   ].join('\n');

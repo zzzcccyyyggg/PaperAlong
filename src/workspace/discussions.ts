@@ -3,6 +3,7 @@ import { referenceText, type Citation } from './citations.ts';
 import { retrieve } from './retrieval.ts';
 import { MAX_CLIPS, validateLibrary, type Clip, type Reference } from './references.ts';
 import type { Context } from '../document/context.ts';
+import { proseSpacing } from '../document/spacing.ts';
 import { MAX_SELECTION, sameTarget, translate, type Edit, type Target } from '../document/model.ts';
 
 export type Mode = 'revise' | 'discuss';
@@ -54,6 +55,10 @@ export class Discussion {
     return this.pending || this.state.history.length > 0;
   }
   update(change: Partial<State>) {
+    // Keep the model's original answer in the conversation. Only the
+    // editable proposal uses the same line breaks as the manuscript.
+    if (change.proposal)
+      change = { ...change, proposal: proseSpacing(change.proposal, MAX_SELECTION * 2) };
     if (change.history) {
       change.history = change.history.map((turn) =>
         turn.order === undefined ? { ...turn, order: this.owner.nextOrder() } : turn,

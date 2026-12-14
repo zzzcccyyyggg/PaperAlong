@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useWritingPad, HistoryButtons, WritingPanel, WritingTools } from './WritingPad';
-import { pasteIntoField } from './paste';
+import { manuscriptField } from './paste';
 import { WritingHistory } from './writingHistory';
 import { ArrowLeft, Check, FilePlus2, Plus } from 'lucide-react';
 import { createDocument } from '../document/create';
@@ -83,19 +83,18 @@ export function NewPaper({
             <input
               required
               maxLength={100}
+              {...manuscriptField(setTitle)}
               autoFocus
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
               placeholder="输入标题，之后可以修改"
             />
           </label>
           <label>
             正文（可选）
             <textarea
-              onPaste={pasteIntoField}
+              {...manuscriptField(setText)}
               rows={5}
               value={text}
-              onChange={(e) => setText(e.target.value)}
               maxLength={32000}
               placeholder="可以直接开始，也可以粘贴已有内容。"
             />

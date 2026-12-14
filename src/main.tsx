@@ -8,6 +8,7 @@ import {
   useMemo,
   useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   ArrowDownToLine,
@@ -66,7 +67,7 @@ import { Reader, Original } from './ui/Reader';
 import { WordTools } from './ui/WordTools';
 import { matches, type TypingFormat } from './ui/wordFormatView';
 import { flushSync } from 'react-dom';
-import { textRange, passageAt, type Editing, type Caret } from './ui/body';
+import { moveCaret, textRange, passageAt, type Editing, type Caret } from './ui/body';
 import { currentPassage, replaceSelection } from './document/passage';
 import { QuickAssistant, type QuickAction } from './ui/SelectionTools';
 import { SourceLookup } from './ui/SourceLookup';
@@ -897,15 +898,18 @@ function Workspace({
     const index = book.blocks.indexOf(at);
     const n = book.blocks.length;
     const offset = composition.offset;
-    if (offset != null) book.replaceRange(at, offset, at, offset, composition.value);
-    else book.insertAfter(at, composition.value);
-    const last = book.blocks[index + book.blocks.length - n];
+    const caret =
+      offset != null ? book.replaceRange(at, offset, at, offset, composition.value) : undefined;
+    if (!caret) book.insertAfter(at, composition.value);
+    const last = caret?.block ?? book.blocks[index + book.blocks.length - n];
     setComposition(undefined);
     afterChange();
     setSelection(targetFor(last));
     go(last.id, 'nearest');
     if (again) {
-      insertOffset.current = undefined;
+      // A draft started at the caret must continue before the original
+      // suffix, even when the first insertion created several lines.
+      insertOffset.current = caret?.offset;
       setInsertAt(last.id);
       setModal('insert');
     } else setMessage('已添加到正文，可撤销');
@@ -928,12 +932,25 @@ function Workspace({
     }
   }
   function history(undo: boolean) {
+    if (ime.current) return;
+    const root = scroll.current?.querySelector<HTMLElement>('.manuscript');
+    if (root && document.activeElement === root) {
+      const caret = editing.history(undo);
+      if (caret) {
+        moveCaret(root, caret);
+        setMessage(undo ? '已撤销修改' : '已重做修改');
+      }
+      return;
+    }
     typingFormat.current = undefined;
     const changed = undo ? book.undo() : book.redo();
     if (changed) {
       afterChange();
       setMessage(undo ? '已撤销修改' : '已重做修改');
     }
+  }
+  function keepEditorFocus(event: ReactMouseEvent) {
+    if (document.activeElement?.matches('.manuscript')) event.preventDefault();
   }
   function withFile(action: (bytes: Uint8Array) => void, tracked = false) {
     setSaving(true);
@@ -1127,6 +1144,7 @@ function Workspace({
             title="撤销 (Ctrl+Z)"
             aria-label="撤销"
             disabled={!book.canUndo}
+            onMouseDown={keepEditorFocus}
             onClick={() => history(true)}
           >
             <Undo2 />
@@ -1136,6 +1154,7 @@ function Workspace({
             title="重做 (Ctrl+Shift+Z)"
             aria-label="重做"
             disabled={!book.canRedo}
+            onMouseDown={keepEditorFocus}
             onClick={() => history(false)}
           >
             <Redo2 />

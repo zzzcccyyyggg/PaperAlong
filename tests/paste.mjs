@@ -118,6 +118,11 @@ export async function checkPaste({ load, button, download, requests }) {
     .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(p.url()).origin });
   await p.evaluate(() => navigator.clipboard.writeText('样本\t说明\n后续\u2028比较'));
   await p.keyboard.press('Control+v');
+  assert.equal(await field.inputValue(), '样本  说明\n后续\n比较');
+  await field.press('Control+z');
+  assert.equal(await field.inputValue(), '第一行');
+  await field.press('Control+Shift+z');
+  assert.equal(await field.inputValue(), '样本  说明\n后续\n比较');
   await field.press('Control+Enter');
   await field.waitFor({ state: 'detached' });
   assert.deepEqual(await lines.allTextContents(), [
@@ -130,6 +135,93 @@ export async function checkPaste({ load, button, download, requests }) {
     '第四行',
   ]);
   assert.deepEqual(probes, []);
+
+  await button(p, '新建论文').click();
+  await p.getByLabel('论文标题').fill(title);
+  const manuscript = p.getByLabel('正文（可选）');
+  await manuscript.focus();
+  await paste(manuscript, { 'text/plain': '第一行\r\n第二行\r\n\t结论\r\n\r\n尾行\n' });
+  await button(p, '开始写作').click();
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '论文正文');
+  const before = [title, '第一行', '第二行', '  结论', '', '尾行', ''];
+  assert.deepEqual(await lines.allTextContents(), before);
+  // A real IME replaces a selection spanning two rows. Chromium can remove
+  // the React wrapper during preview, then clone rows for the final breaks.
+  const cdp = await p.context().newCDPSession(p);
+  async function compose(text) {
+    await cdp.send('Input.imeSetComposition', { text: 'ce', selectionStart: 2, selectionEnd: 2 });
+    await cdp.send('Input.insertText', { text });
+  }
+  await body.evaluate((el) => {
+    const rows = el.querySelectorAll('.line');
+    getSelection().setBaseAndExtent(rows[1].firstChild.firstChild, 1, rows[2].firstChild.firstChild, 2);
+  });
+  await compose('研究\t观察\r\n新');
+  assert.deepEqual(await lines.allTextContents(), [title, '第研究  观察', '新行', ...before.slice(3)]);
+  await button(p, '撤销').click();
+  assert.deepEqual(await lines.allTextContents(), before);
+  await p.evaluate(() => navigator.clipboard.writeText('接着写'));
+  await p.keyboard.press('Control+v');
+  assert.equal(await lines.nth(1).textContent(), '第接着写一行');
+  await p.keyboard.press('Control+z');
+  await compose('研究\n\n样本');
+  // Firefox dispatches an extra non-composing input after compositionend.
+  await body.evaluate((el) =>
+    el.dispatchEvent(
+      new InputEvent('input', {
+        inputType: 'insertCompositionText',
+        data: '研究\n\n样本',
+        bubbles: true,
+      }),
+    ),
+  );
+  await p.keyboard.press('Backspace');
+  assert.deepEqual(await lines.allTextContents(), [title, '第研究', '', '样一行', ...before.slice(2)]);
+  await cdp.detach();
+  await p.keyboard.press('Control+a');
+  await paste(body, { 'text/plain': '改后标题\r\n  新稿首行\n\n新稿结尾' });
+  assert.deepEqual(await lines.allTextContents(), ['改后标题', '  新稿首行', '', '新稿结尾']);
+  assert.equal(await body.locator('h1').textContent(), '改后标题');
+  await p.keyboard.press('Control+z');
+  assert.equal(await lines.nth(1).textContent(), '第研究');
+  await p.keyboard.press('Control+Shift+z');
+  assert.equal(await lines.last().textContent(), '新稿结尾');
+
+  // Drops resolve the point under the pointer, not the previous selection.
+  const destination = lines.last();
+  await destination.scrollIntoViewIfNeeded();
+  await destination.evaluate((line) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', '拖入\t内容');
+    dataTransfer.setData('text/html', '<b>忽略格式</b>');
+    const { left, top, height } = line.firstElementChild.getBoundingClientRect();
+    line.dispatchEvent(
+      new DragEvent('drop', {
+        clientX: left + 1,
+        clientY: top + height / 2,
+        dataTransfer,
+        cancelable: true,
+        bubbles: true,
+      }),
+    );
+  });
+  assert.deepEqual(await lines.allTextContents(), ['改后标题', '  新稿首行', '', '拖入  内容新稿结尾']);
+  await p.keyboard.press('Control+z');
+  assert.equal(await lines.last().textContent(), '新稿结尾');
+
+  await lines.last().click();
+  await button(p, '表格').click();
+  await button(p, '2 行 3 列').click();
+  const cells = body.locator('td');
+  await paste(body, { 'text/plain': '测量值\r\n' });
+  assert.deepEqual(await cells.allTextContents(), ['测量值', '', '', '', '', '']);
+  await paste(body, { 'text/plain': '甲\n乙' });
+  assert.deepEqual(await cells.allTextContents(), ['测量值', '', '', '', '', '']);
+  await p.getByText(/单元格中一次只能粘贴一行/).waitFor();
+  await p.keyboard.press('Control+a');
+  await paste(body, { 'text/plain': '不能覆盖表格\n丢失数据' });
+  assert.deepEqual(await cells.allTextContents(), ['测量值', '', '', '', '', '']);
+  assert.equal(await body.locator('h1').textContent(), '改后标题');
   await p.close();
 
   const phone = await load(true);
@@ -141,6 +233,23 @@ export async function checkPaste({ load, button, download, requests }) {
   assert.equal(await draft.inputValue(), '开头  正文\n\n结论');
   await button(phone, '撤销输入').tap();
   assert.equal(await draft.inputValue(), '原稿');
+  await draft.fill('');
+  await button(phone, '收起').tap();
+  const originalLine = phone.locator('.manuscript .line').nth(3);
+  const old = await originalLine.textContent();
+  await originalLine.tap();
+  await originalLine.evaluate((el) => getSelection().collapse(el.firstElementChild.firstChild, 1));
+  await button(phone, '打草稿').tap();
+  const keyboard = await phone.context().newCDPSession(phone);
+  await keyboard.send('Input.imeSetComposition', { text: 'ce', selectionStart: 2, selectionEnd: 2 });
+  await keyboard.send('Input.insertText', { text: '甲\t乙\n丙' });
+  await keyboard.detach();
+  assert.equal(await draft.inputValue(), '甲  乙\n丙');
+  await button(phone, '添加并继续').tap();
+  await draft.fill('丁');
+  await button(phone, '添加到正文').tap();
+  assert.equal(await originalLine.textContent(), old.slice(0, 1) + '甲  乙');
+  assert.equal(await phone.locator('.manuscript .line').nth(4).textContent(), '丙丁' + old.slice(1));
   await phone.close();
   assert.equal(requests.length, count);
   console.log('✓ Word paste, line breaks, HTML text, empty caret, selection editor and DOCX round trip');

@@ -1,12 +1,8 @@
-import type { ClipboardEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent, CompositionEvent } from 'react';
+import { proseSpacing } from '../document/spacing';
 
-// Word uses VT for a soft return and FF for a page break. The document
-// model stores line breaks structurally and cannot store raw control codes.
-export function normalizePaste(text: string) {
-  return text
-    .replace(/\r\n?|[\v\f\u0085\u2028\u2029]/gu, '\n')
-    .replace(/\t/gu, '  ')
-    .replace(/[\u0000-\u0008\u000e-\u001f\u007f\ufffc]/gu, '');
+export function normalizePaste(text: string, limit?: number) {
+  return proseSpacing(text.replace(/[\u0000-\u0008\u000e-\u001f\u007f\ufffc]/gu, ''), limit);
 }
 
 const blocks = /^(P|DIV|LI|H[1-6]|TR|BLOCKQUOTE|PRE|SECTION|ARTICLE)$/u;
@@ -56,25 +52,73 @@ export function pasteText(transfer: DataTransfer | null, data?: string | null) {
   return html ? normalizePaste(htmlText(html)) : '';
 }
 
+// Word and spreadsheets often put a row delimiter after one copied value.
+// Only drop that final delimiter. Real multiline content must still be checked.
+export function cellText(text: string) {
+  return /^[^\n]+\n$/u.test(text) ? text.slice(0, -1) : text;
+}
+
+type Field = HTMLTextAreaElement | HTMLInputElement;
+function fieldText(area: Field, input: string) {
+  return area instanceof HTMLInputElement ? input.replace(/\n+/gu, ' ') : input;
+}
+
+// Keyboard clipboards and dictation sometimes commit via the IME without
+// firing paste. Normalize only after commit and map both selection offsets.
+export function committedText(area: Field, composing = false) {
+  const { value, selectionStart, selectionEnd, selectionDirection } = area;
+  if (composing) return value;
+  const expanded = fieldText(area, normalizePaste(value));
+  const compact = area.maxLength >= 0 && expanded.length > area.maxLength;
+  const clean = (s: string) => fieldText(area, normalizePaste(s, compact ? 0 : undefined));
+  const text = compact ? clean(value) : expanded;
+  if (text !== value) {
+    area.value = text;
+    if (selectionStart != null && selectionEnd != null)
+      area.setSelectionRange(
+        clean(value.slice(0, selectionStart)).length,
+        clean(value.slice(0, selectionEnd)).length,
+        selectionDirection ?? 'none',
+      );
+  }
+  return text;
+}
+
 // Keep ordinary textarea pastes native. For Word control characters or
 // HTML-only input, replace just the selection and notify the controlled field.
-export function pasteIntoField(e: ClipboardEvent<HTMLTextAreaElement>) {
+export function pasteIntoField(e: ClipboardEvent<Field>, cell = false) {
   if (!e.clipboardData) return;
   const area = e.currentTarget;
-  const text = pasteText(e.clipboardData);
-  const length = area.value.length - (area.selectionEnd - area.selectionStart) + text.length;
-  if (area.maxLength >= 0 && length > area.maxLength) {
+  const { selectionStart, selectionEnd } = area;
+  if (selectionStart == null || selectionEnd == null) return;
+  const value = pasteText(e.clipboardData);
+  const text = cell ? cellText(value) : fieldText(area, value);
+  const length = area.value.length - (selectionEnd - selectionStart) + text.length;
+  if (!text || (area.maxLength >= 0 && length > area.maxLength)) {
     e.preventDefault();
-    area.setCustomValidity('文字过长，此处最多可输入 ' + area.maxLength + ' 字。');
+    area.setCustomValidity(
+      text ? '文字过长，此处最多可输入 ' + area.maxLength + ' 字。' : '剪贴板中没有可粘贴的文字。',
+    );
     area.reportValidity();
     area.setCustomValidity('');
     return;
   }
   if (text === e.clipboardData.getData('text/plain').replace(/\r\n?/gu, '\n')) return;
   e.preventDefault();
-  if (!text) return;
-  area.setRangeText(text, area.selectionStart, area.selectionEnd, 'end');
+  // setRangeText alone bypasses native undo. Use the browser's plain-text
+  // editing transaction where available, only in the focused field.
+  if (document.activeElement === area && document.execCommand?.('insertText', false, text)) return;
+  area.setRangeText(text, selectionStart, selectionEnd, 'end');
   area.dispatchEvent(
     new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text }),
   );
+}
+
+export function manuscriptField(set: (text: string) => void, cell = false) {
+  return {
+    onPaste: (e: ClipboardEvent<Field>) => pasteIntoField(e, cell),
+    onChange: (e: ChangeEvent<Field>) =>
+      set(committedText(e.currentTarget, (e.nativeEvent as InputEvent).isComposing)),
+    onCompositionEnd: (e: CompositionEvent<Field>) => set(committedText(e.currentTarget)),
+  };
 }

@@ -43,6 +43,28 @@ test('DOCX merges, splits and joins across several paragraphs resolve natively i
   }
 });
 
+test('full manuscript paste keeps the title mark, native revision history and protected structures', async () => {
+  const file = await createDocument('原题', 'docx', '第一行\n第二行\n第三行');
+  for (const value of ['新题\n一行', '标题\n\n末行\n', '新标题\n  甲\n\n乙\n丙']) {
+    const book = new Manuscript(file);
+    const [first, second] = book.blocks;
+    const last = book.blocks.at(-1)!;
+    book.replaceRange(first, 0, last, last.text.length, value);
+    assert.equal(book.blocks[0].kind, 'title');
+    assert.equal(book.blocks[1].id, second.id);
+    assert.deepEqual(book.blocks.map(text), value.split('\n'));
+    verifyWord(book);
+    book.undo();
+    assert.deepEqual(book.blocks.map(text), file.blocks.map(text));
+    book.redo();
+    assert.deepEqual(book.blocks.map(text), value.split('\n'));
+  }
+  const locked = new Manuscript(readTex('稿件.tex', strToU8('\\title{标题}\n内容 $x$\n文末')));
+  const [first, , last] = locked.blocks;
+  assert.throws(() => locked.replaceRange(first, 0, last, last.text.length, '标题\n覆盖公式\n文末'));
+  assert.equal(locked.canUndo, false);
+});
+
 test('DOCX clearing, inserting and retyping blank lines keeps document structure', async () => {
   const file = await createDocument('Study', 'docx', 'One\nTwo\nThree');
   for (const value of ['', '\n', '\n\n', '   ']) {

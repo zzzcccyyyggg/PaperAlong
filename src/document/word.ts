@@ -281,6 +281,7 @@ function readBody(
   const comments = new Set<string>(),
     fields = { depth: 0 };
   const blocks: WordBlock[] = [];
+  let firstEmpty: WordBlock | undefined;
   let table = 0;
   let previous: WordBlock | undefined;
   let merged = false;
@@ -304,6 +305,8 @@ function readBody(
     }
     const blank = p.namespaceBindings.some((n) => n.namespaceUri === emptyParagraph);
     if (!cell && !b.text.trim() && !b.beforeRevisions?.trim() && !blank) {
+      if (!nested && !b.readonly && !b.guards.length && !b.noInsert && removableParagraph(p))
+        firstEmpty ??= b;
       previous = undefined;
       merged = false;
       return;
@@ -337,6 +340,9 @@ function readBody(
       for (const p of descendants(item)) if (p.kind === 'paragraph') add(p, undefined, true);
     }
   }
+  // A new, empty Word file still has a paragraph to type into. Limit this
+  // fallback to otherwise empty documents to keep existing workspace indices.
+  if (!blocks.length && firstEmpty) blocks.push(firstEmpty);
   if (!blocks.length) throw new Error('未找到可阅读的正文，请选择含文字的 Word 文件。');
   return blocks;
 }
@@ -382,7 +388,21 @@ export async function createWord(name: string, paragraphs: string[]): Promise<Do
     });
   });
   if (!title.ok) throw Error('无法设置 Word 标题。');
-  const file = readWord(name, writeOoxmlPackage(store.package));
+  let pkg = store.package;
+  if (paragraphs.some((line) => !line.trim())) {
+    const root = body();
+    let i = 0;
+    const marked = replaceChildren(
+      store.part,
+      root.id,
+      root.children.map((node) =>
+        node.kind === 'paragraph' ? preserveBlank(node, !paragraphs[i++].trim()) : node,
+      ),
+    );
+    if (!marked.ok) throw Error('无法保留空行。');
+    pkg = withPart(pkg, marked.part);
+  }
+  const file = readWord(name, writeOoxmlPackage(pkg));
   if (file.blocks.length !== paragraphs.length || file.blocks.some((b, i) => b.text !== paragraphs[i]))
     throw Error('新建文稿未通过正文检查。');
   return file;

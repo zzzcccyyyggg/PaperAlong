@@ -1,6 +1,7 @@
 import type { Block, Target } from '../document/model';
 import type { Passage } from '../document/passage';
-import { normalizePaste, pasteText } from './paste';
+import { cellText, normalizePaste, pasteText } from './paste';
+import { characterAt } from './characters';
 
 export type Caret = { block: Block; offset: number };
 type Position = { node: Node; offset: number };
@@ -140,12 +141,11 @@ export function moveCaret(root: HTMLElement, { block, offset }: Caret) {
   reveal(root);
 }
 
-const letters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 function deletion(blocks: Block[], p: Passage, back: boolean): Passage | undefined {
   const { first, start, end, last } = p;
   if (first !== last || start !== end) return p;
-  const segment = letters.segment(first.text).containing(back ? start - 1 : start);
-  if (segment) return { ...p, start: segment.index, end: segment.index + segment.segment.length };
+  const segment = characterAt(first.text, back ? start - 1 : start);
+  if (segment) return { ...p, ...segment };
   const sibling = blocks[blocks.indexOf(first) + (back ? -1 : 1)];
   if (!sibling) return;
   return back
@@ -167,6 +167,7 @@ export function bindBody(
   redraw: (block?: Block) => void,
 ) {
   let composition: Passage | undefined;
+  let splitComposition = false;
   let native: { range: Passage; text: string } | undefined;
   const { ime } = actions();
   const selection = () => passageAt(root, blocks);
@@ -177,9 +178,14 @@ export function bindBody(
       p && p.first === p.last && root.querySelector('[data-block="' + CSS.escape(p.first.id) + '"]');
     redraw(line && line.parentElement && p ? p.first : undefined);
   }
-  function edit(p: Passage | undefined, text: string, typing = false, mutated = false) {
+  function edit(
+    p: Passage | undefined,
+    text: string,
+    typing = false,
+    mutated: false | 'line' | 'body' = false,
+  ) {
     let caret: Caret | undefined;
-    if (mutated) restore(p);
+    if (mutated) restore(mutated === 'body' || text.includes('\n') ? undefined : p);
     if (!p) return;
     try {
       caret = actions().replace(p, text, typing);
@@ -194,11 +200,15 @@ export function bindBody(
     if (caret) moveCaret(root, caret);
   }
 
-  function pasteReady(p: Passage | undefined, text: string): p is Passage {
+  function pasted(p: Passage | undefined, transfer: DataTransfer | null, data?: string | null) {
+    const value = pasteText(transfer, data);
+    const singleCell = p?.first.cell && p.first === p.last;
+    const text = singleCell ? cellText(value) : value;
     if (!p) actions().tip('请先在正文中点选粘贴位置。');
     else if (!text) actions().tip('剪贴板中没有可粘贴的文字。');
-    else return true;
-    return false;
+    else if (singleCell && text.includes('\n'))
+      actions().tip('单元格中一次只能粘贴一行文字，原内容已保留。');
+    else return text;
   }
 
   function before(e: InputEvent) {
@@ -206,13 +216,18 @@ export function bindBody(
     const type = e.inputType;
     if (e.cancelable) e.preventDefault();
     if (type === 'historyUndo' || type === 'historyRedo') return history(type === 'historyUndo');
-    const pasting = ['insertFromPaste', 'insertFromPasteAsQuotation', 'insertFromYank'].includes(type);
+    const pasting = [
+      'insertFromPaste',
+      'insertFromPasteAsQuotation',
+      'insertFromYank',
+      'insertFromDrop',
+    ].includes(type);
     let p = selection();
     if (pasting) {
       const range = e.getTargetRanges?.()[0];
       if (range) p = passageAt(root, blocks, range) ?? p;
-      const text = pasteText(e.dataTransfer, e.data);
-      if (!pasteReady(p, text)) return;
+      const text = pasted(p, e.dataTransfer, e.data);
+      if (!p || !text) return;
       if (!e.cancelable) native = { range: p, text };
       else edit(p, text);
       return;
@@ -246,24 +261,35 @@ export function bindBody(
   // compositionend before applying one model transaction (including cancel).
   function start() {
     ime.current = true;
+    splitComposition = false;
     composition = selection();
+  }
+  function update(e: CompositionEvent) {
+    // A multiline IME preview can clone the paragraph in the editable DOM.
+    // Even if the candidate is then cancelled, remount the entire subtree.
+    if (/[\r\n]/u.test(e.data)) splitComposition = true;
   }
   function end(e: CompositionEvent) {
     ime.current = false;
     const p = composition;
     composition = undefined;
     native = undefined;
-    if (e.data) edit(p, e.data, false, true);
+    const text = normalizePaste(e.data || '');
+    const changed = splitComposition ? 'body' : 'line';
+    splitComposition = false;
+    if (text) edit(p, text, false, changed);
     else {
-      restore(p);
+      restore(changed === 'body' ? undefined : p);
       if (p) moveCaret(root, { block: p.first, offset: p.start });
     }
   }
   function input(e: InputEvent) {
-    if (ime.current || e.isComposing) return;
+    // Firefox sends its final input *after* compositionend with isComposing
+    // already false. The commit has restored the DOM and placed the caret.
+    if (ime.current || e.isComposing || e.inputType === 'insertCompositionText') return;
     const pending = native;
     native = undefined;
-    if (pending) edit(pending.range, pending.text, false, true);
+    if (pending) edit(pending.range, pending.text, false, 'line');
     else redraw();
   }
   function paste(e: ClipboardEvent) {
@@ -272,8 +298,36 @@ export function bindBody(
     e.preventDefault();
     if (ime.current) return actions().tip('请先确认输入法中的文字，再粘贴。');
     const p = selection();
-    const text = pasteText(e.clipboardData);
-    if (pasteReady(p, text)) edit(p, text);
+    const text = pasted(p, e.clipboardData);
+    if (text) edit(p, text);
+  }
+  function drag(e: DragEvent) {
+    const data = e.dataTransfer;
+    if (
+      !data ||
+      data.types.includes('Files') ||
+      !data.types.some((type) => type === 'text/plain' || type === 'text/html')
+    )
+      return;
+    // A drag copies prose. Never delete the source first: the destination
+    // might be read-only, inside a table or beyond the length limit.
+    e.preventDefault();
+    data.dropEffect = 'copy';
+    if (e.type !== 'drop') return;
+    if (ime.current) return actions().tip('请先确认输入法中的文字，再拖入。');
+    const at = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+    const range = at
+      ? {
+          startContainer: at.offsetNode,
+          endContainer: at.offsetNode,
+          startOffset: at.offset,
+          endOffset: at.offset,
+        }
+      : document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const p = range && passageAt(root, blocks, range);
+    if (!p) return actions().tip('请将文字拖到正文的插入位置。');
+    const text = pasted(p, data);
+    if (text) edit(p, text);
   }
   function clipboard(e: ClipboardEvent) {
     const p = selection();
@@ -311,8 +365,11 @@ export function bindBody(
     beforeinput: before,
     input,
     compositionstart: start,
+    compositionupdate: update,
     compositionend: end,
     paste,
+    dragover: drag,
+    drop: drag,
     copy: clipboard,
     cut: clipboard,
     keydown: key,

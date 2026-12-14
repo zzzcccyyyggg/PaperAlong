@@ -245,11 +245,10 @@ export type Insertion = { index: number; text: string; cell?: Block['cell'] };
 // them. A user typing a percent sign should never create a source comment.
 export function paragraphs(text: string) {
   if (text.length > 32000) throw Error('一次最多可添加 32000 字。');
-  const lines = text
-    .split(/[\r\n\u2028\u2029]+/u)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return lines.map((line) => makeParagraph('', line));
+  // A blank draft is not a submission. Once there is prose, its indentation,
+  // empty lines and final return are all intentional, as in direct editing.
+  if (!text.trim()) return [];
+  return text.split(/\r\n|[\r\n\u2028\u2029]/u).map((line) => makeParagraph('', line));
 }
 
 function makeParagraph(id: string, text: string): Block {
@@ -637,9 +636,27 @@ export class Manuscript {
     const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u);
     const structural = index !== to || lines.length > 1;
     if (structural && !this.canInsertAfter(first)) throw Error('表格或受保护内容中不能添加或删除换行。');
+    // Select-all paste may replace a title AND the prose without merging
+    // the title with the body. Retain original paragraph marks in place.
+    const wholePaper =
+      first.kind === 'title' &&
+      index === 0 &&
+      to > 0 &&
+      to === this.blocks.length - 1 &&
+      start === 0 &&
+      end === last.text.length &&
+      lines.length > 1;
     for (let i = index + 1; i <= to; i++) {
       const block = this.blocks[i];
-      if (!removable(block) || (first.kind !== 'prose' && this.original(block)))
+      if (
+        wholePaper &&
+        i < lines.length &&
+        block.kind === 'prose' &&
+        this.canInsertAfter(block) &&
+        !block.guards.length
+      )
+        continue;
+      if (!removable(block) || (!wholePaper && first.kind !== 'prose' && this.original(block)))
         throw Error('选区跨过标题、表格或受保护内容，请保留原有结构。');
     }
     const cut = targetFor(first, start, structural ? first.text.length : end);
@@ -680,16 +697,24 @@ export class Manuscript {
       return { block: head, offset };
     }
     const tail = lines.slice(1).map((line) => makeParagraph('', line));
+    const source = wholePaper ? last : first;
+    const bodyStyle = wholePaper ? insertionStyle(last, last.text.length, false) : style;
     const added = [
       head,
       ...tail.map((line, i) => {
-        this.identify(line, first);
+        if (wholePaper && i < to) {
+          const existing = this.blocks[i + 1];
+          return existing.text === line.text
+            ? existing
+            : applyCandidate(existing, targetFor(existing), line.text, this.original(existing), true);
+        }
+        this.identify(line, source);
         const final = i === tail.length - 1;
         const format = spliceFormat(
-          first.kind === 'prose' ? paragraphOf(first.format) : undefined,
+          source.kind === 'prose' ? paragraphOf(source.format) : undefined,
           0,
           final ? finalLength : line.text.length,
-          style,
+          bodyStyle,
           final ? suffix : undefined,
         );
         if (format) line.format = format;

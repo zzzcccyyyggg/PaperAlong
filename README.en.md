@@ -36,11 +36,13 @@ Editing, saving, exporting and local reference matching do not invoke a model. D
 
 ![Selecting text opens a toolbar beside the passage](docs/selection.png)
 
-Click or tap in **正文** to place the caret and start writing. Enter starts a new paragraph at the caret. Backspace at the beginning or Delete at the end joins adjacent text. Select anything from a word to several pages, then type to replace it, copy, cut or paste plain text. You can undo a run of typing, a paste or an accepted suggestion in one step. Pasting from Word or the web into the manuscript preserves blank lines, converts soft returns and page breaks to newlines, and replaces tabs with two spaces. Pasted text inherits the formatting at the insertion point.
+Click or tap in **正文** to place the caret and start writing. Enter starts a new paragraph at the caret. Backspace at the beginning or Delete at the end joins adjacent text. Select anything from a word to several pages, then type to replace it, copy, cut or paste plain text. You can undo a run of typing, a paste or an accepted suggestion in one step. Pasting from Word or the web into the manuscript preserves blank lines, converts soft returns and page breaks to newlines, and replaces tabs with two spaces. Pasted text inherits the formatting at the insertion point. Dragging text into the manuscript copies it to the drop location.
 
 - **Ask about a passage.** Select the text first. On desktop choose **问 AI**, **润色** or **扩写**, or press `Alt + K`. On a phone, long-press and adjust the selection handles. Tap **润色** to open the selection assistant or **讨论** for the full conversation. You can ask the assistant to combine several sentences or put a conclusion on a new line. Each model request accepts up to 6,000 UTF-16 code units of selected text.
 - **Review the reply.** Choose a conversation in the card and preview the request before sending. Use **先改一改** to refine the proposal in the focus editor or **采纳** to apply it.
 - **Try a draft.** Cloud projects autosave edits to the manuscript. For a separate draft, place the caret where you want to insert text and choose **打草稿**. Resume with **继续草稿** and insert it with **添加到正文**. For local work, download a private workspace before leaving.
+
+New manuscripts and drafts preserve blank lines and indentation. To replace a manuscript that contains only a title and plain prose, select all and paste the new title and body together. The first line replaces the title.
 
 ## Edit on the Word page
 
@@ -51,7 +53,7 @@ Use the toolbar above the page on desktop or mobile. On narrow screens, tap **�
 - **Format text.** Select text or set the font, size and color before typing. Choose a preset size or enter a point value. To turn H2O into H₂O, select the 2 and choose **下标** (subscript). The toolbar also offers superscript and strikethrough. Use Ctrl or ⌘ with B, I or U for bold, italic or underline.
 - **Adjust spacing.** Place the caret or select several lines, then choose an alignment. Open **行距和缩进** to set line spacing, first-line indentation and spacing before and after the text.
 - **Insert a table.** Click in the text outside a table, then open **表格**. Choose a size on the grid or enter the row and column counts and select **插入表格**. Use `Tab` and `Shift + Tab` to move between cells. Click in the new table to resize it (**调整行列**), continue writing below it (**表后写作**) or delete it (**删除表格**). Move text out of any cells you plan to remove before shrinking the table.
-- **Style a table.** Click a cell to type in it. Open **表格** to set cell shading, change the width of the whole table or choose a grid, a three-line table or no borders. Imported Word tables support these edits and retain their rows, columns and merged cells.
+- **Style a table.** Click a cell to type in it. Open **表格** to set cell shading, change the width of the whole table or choose a grid, a three-line table or no borders. Imported Word tables support these edits and retain their rows, columns and merged cells. Paste one line per cell. A single trailing line break from a spreadsheet is ignored.
 
 **The tracked Word copy marks text insertions and deletions.** Both Word copies apply formatting and new tables, including their contents, directly. To reverse those changes, use the workspace's undo or change history before exporting.
 

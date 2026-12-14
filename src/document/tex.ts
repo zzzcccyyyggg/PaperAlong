@@ -18,6 +18,11 @@ export function escapeTex(text: string) {
 // existing blank lines (TeX paragraph separators) as manuscript content.
 const emptyLine = '%<paperalong:empty>';
 const markEmpty = (text: string) => (text.trim() ? text : text + emptyLine);
+// Leading source indentation in imported TeX belongs to the source, outside
+// editable offsets. New manuscripts can instead keep user-entered spaces.
+const spacingMarker = '%<paperalong:preserve-spaces>';
+export const texHeader = '% !TeX program = xelatex\n' + spacingMarker;
+export const texParagraph = (text: string) => markEmpty(escapeTex(text));
 
 function closing(text: string, start: number, left: string, right: string) {
   let depth = 1;
@@ -90,6 +95,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
   }
   if (source.includes('\0')) throw new Error('请选择 UTF-8 的 LaTeX 源文件。');
   const hasDocument = /\\begin\{document\}/u.test(source);
+  const keepSpaces = source.split(/\r\n?|\n/u, 2)[1] === spacingMarker;
   let active = !hasDocument,
     skipUntil = '';
   const eol = source.match(/\r\n?|\n/)?.[0] ?? '\n';
@@ -143,8 +149,15 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
       )
     )
       continue;
-    const text = heading?.[2] ?? (empty ? '' : trimmed);
-    const offset = line.index + raw.indexOf(trimmed) + (heading ? trimmed.indexOf('{') + 1 : 0);
+    const literal = keepSpaces && !heading;
+    const text = literal
+      ? empty
+        ? raw.slice(0, raw.indexOf(emptyLine))
+        : raw
+      : (heading?.[2] ?? (empty ? '' : trimmed));
+    const offset = literal
+      ? line.index
+      : line.index + raw.indexOf(trimmed) + (heading ? trimmed.indexOf('{') + 1 : 0);
     const kind = heading
       ? heading[1] === 'title'
         ? 'title'
@@ -168,7 +181,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
     blocks.push(b);
     // Heading ranges include the closing brace, so the marker belongs to
     // the replacement even though it sits outside the command argument.
-    const width = (text.length || emptyLine.length) + (heading ? 1 : 0);
+    const width = empty && literal ? raw.length : (text.length || emptyLine.length) + (heading ? 1 : 0);
     lines.set(b.id, { offset, width, end });
     if (!active) {
       b.noInsert = true;
@@ -215,12 +228,7 @@ export function readTex(name: string, bytes: Uint8Array): DocumentFile {
         // comments, or after \maketitle for a title in the preamble.
         while (current[index] && !lines.has(current[index].id)) {
           if (cursor > boundary || original.noInsert) throw Error('无法在此处写入内容。');
-          parts.push(
-            source.slice(cursor, boundary),
-            eol,
-            eol,
-            markEmpty(escapeTex(current[index++].text)),
-          );
+          parts.push(source.slice(cursor, boundary), eol, eol, texParagraph(current[index++].text));
           cursor = boundary;
           if (current[index] && lines.has(current[index].id)) parts.push(eol);
         }

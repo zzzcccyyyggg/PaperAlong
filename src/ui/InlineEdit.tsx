@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, PencilLine } from 'lucide-react';
 import { checkCandidate, displayText, MAX_SELECTION, targetFor, type Target } from '../document/model';
 import type { WritingDraft } from '../workspace/drafts';
-import { pasteIntoField } from './paste';
+import { committedText, pasteIntoField } from './paste';
 import { GuardInfo } from './Assistant';
 
 export type InlineEditor = {
@@ -100,10 +100,11 @@ export function InlineEdit({ target, cancel, commit, sync, status }: InlineEdito
           }}
           onCompositionEnd={(e) => {
             composing.current = false;
+            setValue(committedText(e.currentTarget));
             remember(e.currentTarget);
           }}
           onChange={(e) => {
-            setValue(e.target.value);
+            setValue(committedText(e.currentTarget, composing.current));
             remember(e.currentTarget);
           }}
           onSelect={(e) => remember(e.currentTarget)}

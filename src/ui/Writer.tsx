@@ -64,7 +64,7 @@ export function Writer({
       sync(area);
     },
     sync,
-    preview,
+    { preview, cell: !!block.cell },
   );
   const { field, composing, value, history } = pad;
   const index = blocks.indexOf(target.passage?.first ?? block);

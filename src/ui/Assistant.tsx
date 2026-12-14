@@ -31,7 +31,7 @@ import type { CitationTools } from './Citations';
 import { SearchPreview } from './SearchPreview';
 import { MAX_CLIPS } from '../workspace/references';
 import type { WritingDraft } from '../workspace/drafts';
-import { pasteIntoField } from './paste';
+import { manuscriptField } from './paste';
 import { Discussions, type Mode } from '../workspace/discussions';
 type Props = CitationTools & {
   sample: boolean;
@@ -83,12 +83,11 @@ export function EditDialog({
     <Dialog title={title} close={close}>
       <div className="edit-body">
         <textarea
-          onPaste={pasteIntoField}
+          {...manuscriptField(setValue, !!target.block.cell)}
           aria-label="修改文字"
           autoFocus
           rows={7}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
             if (
               !e.nativeEvent.isComposing &&

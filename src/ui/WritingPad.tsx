@@ -11,7 +11,8 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, LockKeyhole, Redo2, Undo2 } from 'lucide-react';
 import type { Target } from '../document/model';
 import { WritingHistory } from './writingHistory';
-import { pasteIntoField } from './paste';
+import { committedText, pasteIntoField } from './paste';
+import { characterAt } from './characters';
 import './writer.css';
 
 // Use the textarea's wrapping width and a single span covering the remaining
@@ -46,8 +47,6 @@ function reveal(field: HTMLTextAreaElement) {
     field.scrollTop = Math.max(0, y - field.clientHeight * 0.45);
 }
 
-const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined;
-
 function boundary(value: string, index: number, right: boolean) {
   // Include the character at the caret when moving right and the one just
   // before it when moving left. A protected token is also one caret step.
@@ -58,10 +57,8 @@ function boundary(value: string, index: number, right: boolean) {
     const length = value.slice(token).match(/^⟦\d+⟧/u)?.[0].length;
     if (length && at < token + length) return right ? token + length : token;
   }
-  const part = graphemes?.segment(value).containing(at);
-  if (part) return right ? part.index + part.segment.length : part.index;
-  if (right) return index + (value.codePointAt(index)! > 0xffff ? 2 : 1);
-  return index - (index > 1 && value.codePointAt(index - 2)! > 0xffff ? 2 : 1);
+  const part = characterAt(value, at)!;
+  return right ? part.end : part.start;
 }
 
 type Start = { value: string; start: number; end: number; history: WritingHistory };
@@ -72,7 +69,7 @@ export function useWritingPad(
   start: Start,
   onInput: (area: HTMLTextAreaElement) => void,
   onSelect?: (area: HTMLTextAreaElement) => void,
-  preview = false,
+  { preview = false, cell = false }: { preview?: boolean; cell?: boolean } = {},
 ) {
   const { history } = start;
   const field = useRef<HTMLTextAreaElement>(null);
@@ -102,7 +99,7 @@ export function useWritingPad(
   }, [preview]);
 
   function update(area: HTMLTextAreaElement) {
-    setValue(area.value);
+    setValue(committedText(area, composing.current));
     if (!composing.current) {
       history.record(area);
       onInput(area);
@@ -188,7 +185,7 @@ export function useWritingPad(
     onPaste: (e) => {
       if (composing.current) return;
       history.select(e.currentTarget);
-      pasteIntoField(e);
+      pasteIntoField(e, cell);
     },
     onChange: (e) => update(e.currentTarget),
   } satisfies TextareaHTMLAttributes<HTMLTextAreaElement> & { ref: typeof field };

@@ -269,6 +269,7 @@ export function Reader({
 }: ReaderProps) {
   const article = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const actions = useRef(editing);
   const [generation, redraw] = useState(0);
   const { pages, width } = useWordPages(body, word, blocks, zoom, generation, version, !!editor);
@@ -285,13 +286,22 @@ export function Reader({
       body.current!,
       blocks,
       () => actions.current,
-      (block) =>
+      (block) => {
+        const host = body.current!;
+        const tree = content.current!;
+        // Composing across a selection can replace the wrapper itself.
+        // React must find its original child before it can unmount that tree.
+        if (host.childNodes.length !== 1 || host.firstChild !== tree) {
+          host.replaceChildren(tree);
+          block = undefined;
+        }
         flushSync(() => {
           if (block) {
             epochs.current.set(block, (epochs.current.get(block) ?? 0) + 1);
             refresh((n) => n + 1);
           } else redraw((n) => n + 1);
-        }),
+        });
+      },
     );
   }, [blocks, !!editor]);
   useLayoutEffect(() => {
@@ -513,7 +523,9 @@ export function Reader({
           suppressContentEditableWarning
           spellCheck={false}
         >
-          <div key={generation}>{items}</div>
+          <div ref={content} key={generation}>
+            {items}
+          </div>
         </div>
       </div>
       {active && !editor && sameTarget(picked, active) && (
