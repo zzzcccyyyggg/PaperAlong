@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useWritingPad, HistoryButtons, WritingPanel, WritingTools } from './WritingPad';
+import { pasteIntoField } from './paste';
 import { WritingHistory } from './writingHistory';
 import { ArrowLeft, Check, FilePlus2, Plus } from 'lucide-react';
 import { createDocument } from '../document/create';
@@ -91,6 +92,7 @@ export function NewPaper({
           <label>
             正文（可选）
             <textarea
+              onPaste={pasteIntoField}
               rows={5}
               value={text}
               onChange={(e) => setText(e.target.value)}

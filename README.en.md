@@ -36,7 +36,7 @@ Editing, saving, exporting and local reference matching do not invoke a model. D
 
 ![Selecting text opens a toolbar beside the passage](docs/selection.png)
 
-Click or tap in **正文** to place the caret and start writing. Enter starts a new paragraph at the caret. Backspace at the beginning or Delete at the end joins adjacent text. Select anything from a word to several pages, then type to replace it, copy, cut or paste plain text. You can undo a run of typing, a paste or an accepted suggestion in one step.
+Click or tap in **正文** to place the caret and start writing. Enter starts a new paragraph at the caret. Backspace at the beginning or Delete at the end joins adjacent text. Select anything from a word to several pages, then type to replace it, copy, cut or paste plain text. You can undo a run of typing, a paste or an accepted suggestion in one step. Pasting from Word or the web into the manuscript preserves blank lines, converts soft returns and page breaks to newlines, and replaces tabs with two spaces. Pasted text inherits the formatting at the insertion point.
 
 - **Ask about a passage.** Select the text first. On desktop choose **问 AI**, **润色** or **扩写**, or press `Alt + K`. On a phone, long-press and adjust the selection handles. Tap **润色** to open the selection assistant or **讨论** for the full conversation. You can ask the assistant to combine several sentences or put a conclusion on a new line. Each model request accepts up to 6,000 UTF-16 code units of selected text.
 - **Review the reply.** Choose a conversation in the card and preview the request before sending. Use **先改一改** to refine the proposal in the focus editor or **采纳** to apply it.

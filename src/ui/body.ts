@@ -1,5 +1,6 @@
 import type { Block, Target } from '../document/model';
 import type { Passage } from '../document/passage';
+import { normalizePaste, pasteText } from './paste';
 
 export type Caret = { block: Block; offset: number };
 type Position = { node: Node; offset: number };
@@ -35,6 +36,8 @@ function point(
   }
   const block = blocks.find((b) => b.id === box.dataset.block);
   if (!block) return;
+  // On an empty line the selection may be on the placeholder BR itself.
+  if (!block.text) return { block, offset: 0 };
   if (node === box)
     return { block, offset: Number(box.children[n]?.getAttribute('data-start') ?? block.text.length) };
   const part = el?.closest<HTMLElement>('[data-start]');
@@ -58,8 +61,11 @@ export function passageAt(root: HTMLElement, blocks: Block[], range?: Location):
     if (!sel?.rangeCount) return;
     range = sel.getRangeAt(0);
   }
-  const a = point(root, blocks, range.startContainer, range.startOffset, false);
-  const b = point(root, blocks, range.endContainer, range.endOffset, true);
+  const collapsed = range.startContainer === range.endContainer && range.startOffset === range.endOffset;
+  const a =
+    point(root, blocks, range.startContainer, range.startOffset, false) ??
+    (collapsed ? point(root, blocks, range.startContainer, range.startOffset, true) : undefined);
+  const b = collapsed ? a : point(root, blocks, range.endContainer, range.endOffset, true);
   if (!a || !b) return;
   const first = blocks.indexOf(a.block),
     last = blocks.indexOf(b.block);
@@ -188,12 +194,29 @@ export function bindBody(
     if (caret) moveCaret(root, caret);
   }
 
+  function pasteReady(p: Passage | undefined, text: string): p is Passage {
+    if (!p) actions().tip('请先在正文中点选粘贴位置。');
+    else if (!text) actions().tip('剪贴板中没有可粘贴的文字。');
+    else return true;
+    return false;
+  }
+
   function before(e: InputEvent) {
     if (ime.current || e.isComposing || e.inputType === 'insertCompositionText') return;
     const type = e.inputType;
     if (e.cancelable) e.preventDefault();
     if (type === 'historyUndo' || type === 'historyRedo') return history(type === 'historyUndo');
+    const pasting = ['insertFromPaste', 'insertFromPasteAsQuotation', 'insertFromYank'].includes(type);
     let p = selection();
+    if (pasting) {
+      const range = e.getTargetRanges?.()[0];
+      if (range) p = passageAt(root, blocks, range) ?? p;
+      const text = pasteText(e.dataTransfer, e.data);
+      if (!pasteReady(p, text)) return;
+      if (!e.cancelable) native = { range: p, text };
+      else edit(p, text);
+      return;
+    }
     if (!p) return;
     let text: string;
     let typing = false;
@@ -207,14 +230,12 @@ export function bindBody(
         const range = e.getTargetRanges?.()[0];
         if (range) p = passageAt(root, blocks, range);
       }
-    } else if (
-      ['insertText', 'insertReplacementText', 'insertFromPaste', 'insertFromYank'].includes(type)
-    ) {
-      text = e.dataTransfer?.getData('text/plain') ?? e.data ?? '';
+    } else if (type === 'insertText' || type === 'insertReplacementText') {
+      text = normalizePaste(e.dataTransfer?.getData('text/plain') || e.data || '');
       if (!text) return;
       const range = e.getTargetRanges?.()[0];
       if (range && type === 'insertReplacementText') p = passageAt(root, blocks, range);
-      typing = type === 'insertText';
+      typing = type === 'insertText' && !text.includes('\n');
     } else return;
     if (!p) return;
     if (!e.cancelable) native = { range: p, text };
@@ -246,10 +267,13 @@ export function bindBody(
     else redraw();
   }
   function paste(e: ClipboardEvent) {
+    // Some keyboards only provide the text in the following beforeinput.
+    if (!e.clipboardData?.types.length) return;
     e.preventDefault();
-    if (ime.current) return;
-    const text = e.clipboardData?.getData('text/plain');
-    if (text) edit(selection(), text);
+    if (ime.current) return actions().tip('请先确认输入法中的文字，再粘贴。');
+    const p = selection();
+    const text = pasteText(e.clipboardData);
+    if (pasteReady(p, text)) edit(p, text);
   }
   function clipboard(e: ClipboardEvent) {
     const p = selection();

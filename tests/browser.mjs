@@ -1,3 +1,4 @@
+import { checkPaste } from './paste.mjs';
 import { checkFormatting } from './formatting.mjs';
 import { checkAppearance } from './appearance.mjs';
 import { checkDirect } from './direct.mjs';
@@ -449,6 +450,7 @@ try {
   await checkAssistantFlow({ load, button, requests, capture });
   await checkNavigation({ load, button, requests, capture });
   await checkAppearance({ load, button, capture });
+  await checkPaste({ load, button, download, requests });
   await checkFormatting({ load, button, download, capture, requests });
   await checkDirect({ load, button, download, requests, capture });
   await checkSourceLookup({ load, button, requests, capture });

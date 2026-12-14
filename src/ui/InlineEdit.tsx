@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Check, PencilLine } from 'lucide-react';
 import { checkCandidate, displayText, MAX_SELECTION, targetFor, type Target } from '../document/model';
 import type { WritingDraft } from '../workspace/drafts';
+import { pasteIntoField } from './paste';
 import { GuardInfo } from './Assistant';
 
 export type InlineEditor = {
@@ -89,6 +90,7 @@ export function InlineEdit({ target, cancel, commit, sync, status }: InlineEdito
           <span>{displayText(target, value).length} 字</span>
         </div>
         <textarea
+          onPaste={pasteIntoField}
           ref={area}
           aria-label="修改文字"
           rows={1}

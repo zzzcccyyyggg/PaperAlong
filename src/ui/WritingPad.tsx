@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, LockKeyhole, Redo2, Undo2 } from 'lucide-react';
 import type { Target } from '../document/model';
 import { WritingHistory } from './writingHistory';
+import { pasteIntoField } from './paste';
 import './writer.css';
 
 // Use the textarea's wrapping width and a single span covering the remaining
@@ -183,6 +184,11 @@ export function useWritingPad(
         pendingReveal.current = false;
         reveal(e.currentTarget);
       }
+    },
+    onPaste: (e) => {
+      if (composing.current) return;
+      history.select(e.currentTarget);
+      pasteIntoField(e);
     },
     onChange: (e) => update(e.currentTarget),
   } satisfies TextareaHTMLAttributes<HTMLTextAreaElement> & { ref: typeof field };

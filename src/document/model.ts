@@ -150,7 +150,8 @@ export function checkBlockText(
 ): string | undefined {
   if (target.block.readonly) return target.block.readonly;
   if (!allowBlank && !candidate.trim()) return '请保留正文内容。';
-  if (candidate.length > MAX_SELECTION * 2) return '建议过长，请缩小选择范围。';
+  if (candidate.length > MAX_SELECTION * 2)
+    return '单行最多可输入 ' + MAX_SELECTION * 2 + ' 字，请分成多行。';
   if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '文字中包含无法保存的字符。';
   if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate)) return '这里不能插入换行或制表符。';
   if (target.block.latex && /[\\{}$%&_^#~]/u.test(candidate))
