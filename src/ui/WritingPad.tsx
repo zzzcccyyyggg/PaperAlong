@@ -12,7 +12,7 @@ import { ChevronLeft, ChevronRight, LockKeyhole, Redo2, Undo2 } from 'lucide-rea
 import type { Target } from '../document/model';
 import { WritingHistory } from './writingHistory';
 import { committedText, pasteIntoField } from './paste';
-import { characterAt } from './characters';
+import { characterAt } from '../document/characters';
 import './writer.css';
 
 // Use the textarea's wrapping width and a single span covering the remaining

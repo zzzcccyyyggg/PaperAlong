@@ -66,10 +66,21 @@ try {
   assert.equal(await page.getByLabel('修改文字').inputValue(), '示例结论 ⟦1⟧。');
   await button('应用修改').tap();
   assert.match(await page.locator('.prose').first().innerText(), /示例结论/);
+
+  // Older mobile webviews can lack Intl.Segmenter. The embedded Word
+  // document must still load, with a single backspace per visible character.
+  await page.addInitScript(() => Object.defineProperty(Intl, 'Segmenter', { value: undefined }));
+  await page.reload();
+  const prose = page.locator('.manuscript .prose').first();
+  await selectLine(prose);
+  await page.keyboard.insertText('原文e\u0301👩🏽‍🔬');
+  assert.equal(await prose.textContent(), '原文e\u0301👩🏽‍🔬');
+  await page.keyboard.press('Backspace');
+  assert.equal(await prose.textContent(), '原文e\u0301');
+  await page.keyboard.press('Backspace');
+  assert.equal(await prose.textContent(), '原文');
   assert.deepEqual(errors, []);
-  console.log(
-    '✓ offline HTML: English and Chinese PDF text, page numbers, empty pages, search and selection with no HTTP requests',
-  );
+  console.log('✓ offline HTML: PDF references, Word editing without Intl.Segmenter, no HTTP requests');
 } finally {
   await browser.close();
 }

@@ -1,7 +1,7 @@
 import type { Block, Target } from '../document/model';
 import type { Passage } from '../document/passage';
 import { cellText, normalizePaste, pasteText } from './paste';
-import { characterAt } from './characters';
+import { characterAt } from '../document/characters';
 
 export type Caret = { block: Block; offset: number };
 type Position = { node: Node; offset: number };

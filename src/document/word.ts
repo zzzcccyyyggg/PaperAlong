@@ -1,3 +1,4 @@
+import './characters.ts';
 import {
   ACCEPTED_RUN_PROPERTIES,
   TreeDocumentStore,
