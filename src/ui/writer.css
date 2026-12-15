@@ -96,6 +96,12 @@
 .writer-surround b {
   color: var(--green);
 }
+.writer-relocated {
+  background: #fff7e7;
+}
+.writer-relocated b {
+  color: #895d24;
+}
 .writer-field textarea,
 .writer-proof p,
 .writer-proof .difference {
@@ -263,7 +269,7 @@
 @container writer (max-height:330px) {
   .writer-meta,
   .writer-steps small,
-  .writer-surround {
+  .writer-surround:not(.writer-relocated) {
     display: none;
   }
   .writer-actions button {

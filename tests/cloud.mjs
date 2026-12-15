@@ -242,6 +242,30 @@ try {
   await fresh.locator('.project-home fieldset:enabled .project-open').first().waitFor();
   await capture(fresh, 'home');
   assert.deepEqual(reads, []);
+  await fresh.close();
+  // The server commits the new text, but the acknowledgement never reaches
+  // the tab. Opening Projects must still offer Retry, even with a newer revision.
+  const url = origin + '/api/projects/*';
+  let committed = false;
+  await desktop.route(url, async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const result = await route.fetch();
+    committed = result.status() === 200;
+    await route.abort('connectionreset');
+  });
+  await selectLine(editing);
+  await desktop.keyboard.insertText('断网前已保存的内容。');
+  await desktop.waitForFunction(() => document.querySelector('.cloud-trigger')?.title === '未能同步');
+  await desktop.unroute(url);
+  assert.ok(committed);
+  await desktop.locator('.sync-warning').click();
+  await click(desktop, '重试同步');
+  await saved(desktop);
+  await click(desktop, '回到文稿');
+  await desktop.reload();
+  await editing.filter({ hasText: '断网前已保存的内容。' }).waitFor();
+  assert.equal(await desktop.locator('.paper .line').nth(4).textContent(), extra);
+  console.log('✓ retry verified a lost acknowledgement and reopened the saved document');
   assert.deepEqual(errors, []);
   console.log('✓ compact autosave restored exact draft, toolbar fit 320–1280 px');
 } catch (e) {

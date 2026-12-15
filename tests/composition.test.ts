@@ -237,6 +237,8 @@ test('invalid structure and composition cannot be loaded into a different paragr
     { edits: [{ index: 1, before: '新增', after: '改写' }] },
     { composition: { index: 99, value: '正文' } },
     { composition: { index: 1, value: '' } },
+    { composition: { index: 1, value: '正文', relocated: true, offset: 1 } },
+    { composition: { index: 1, value: '正文', relocated: 'yes' } },
     { composition: { index: 1, value: 'a'.repeat(32001) } },
     { autoSearch: 'yes' },
   ]) {

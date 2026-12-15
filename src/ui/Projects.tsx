@@ -88,7 +88,7 @@ export function Projects({
     queue &&
     (queue.state.phase === 'conflict' ||
       queue.state.phase === 'changed' ||
-      !!(cloud && cloud.revision > queue.project.revision));
+      !!(cloud && cloud.revision > queue.project.revision && queue.state.phase !== 'failed'));
   const title = versions
     ? '历史版本'
     : form
@@ -125,6 +125,7 @@ export function Projects({
   }
   async function refresh() {
     const result = await listProjects(owner);
+    await queue?.observe(result.projects.find((p) => p.id === queue.project.id));
     setProjects(result.projects);
     setAccount({ ...account, user: result.user });
   }
@@ -148,7 +149,9 @@ export function Projects({
     let stale = false;
     setBusy(true);
     void listProjects(owner)
-      .then((result) => {
+      .then(async (result) => {
+        if (stale) return;
+        await queue?.observe(result.projects.find((p) => p.id === queue.project.id));
         if (stale) return;
         setProjects(result.projects);
         setAccount({ ...account, user: result.user });
@@ -520,7 +523,7 @@ export function Projects({
                               queue.binding,
                               preview.binding.bytes,
                               true,
-                              preview.session,
+                              projectSummary(preview.session),
                             );
                             setAccount({ ...account, user });
                             open(preview.session, { ...preview.binding, project });

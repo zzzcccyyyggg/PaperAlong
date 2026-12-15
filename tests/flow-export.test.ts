@@ -65,6 +65,64 @@ test('full manuscript paste keeps the title mark, native revision history and pr
   assert.equal(locked.canUndo, false);
 });
 
+test('select-all cut and title replacement preserve one body mark and support pasting the paper back', async () => {
+  for (const format of ['docx', 'tex'] as const) {
+    const file = await createDocument('原题', format, '开头\n第二行\n\n结尾');
+    for (const value of ['', '标题已换']) {
+      const book = new Manuscript(file);
+      const first = book.blocks[0],
+        last = book.blocks.at(-1)!;
+      const caret = book.replaceRange(first, 0, last, last.text.length, value);
+      assert.deepEqual(book.blocks.map(text), [value, '']);
+      assert.equal(caret.block, book.blocks[0]);
+      assert.equal(caret.offset, value.length);
+      if (format === 'docx') verifyWord(book);
+      else assert.deepEqual(readTex(file.name, book.export()).blocks.map(text), [value, '']);
+      const back = book.replaceRange(
+        caret.block,
+        0,
+        caret.block,
+        value.length,
+        '原题\n开头\n第二行\n\n结尾',
+      );
+      assert.equal(back.block, book.blocks.at(-1));
+      assert.deepEqual(book.blocks.map(text), file.blocks.map(text));
+      if (format === 'docx') verifyWord(book);
+      book.undo();
+      assert.deepEqual(book.blocks.map(text), [value, '']);
+      book.undo();
+      assert.deepEqual(book.blocks.map(text), file.blocks.map(text));
+      book.redo();
+      const heading = book.blocks[0];
+      const body = book.replaceRange(heading, value.length, heading, value.length, '\n');
+      assert.equal(body.block, book.blocks[1]);
+      assert.deepEqual(book.blocks.map(text), [value, '']);
+    }
+  }
+});
+
+test('a blank or text inserted after a title can be joined into the first native body line', async () => {
+  const file = await createDocument('标题', 'docx', '第一行\n第二行');
+  for (const prefix of ['', '新内容']) {
+    const book = new Manuscript(file);
+    const [title, body] = book.blocks;
+    const line = book.replaceRange(title, 2, title, 2, '\n' + prefix).block;
+    const caret = book.replaceRange(line, prefix.length, body, 0, '');
+    assert.equal(caret.block.id, body.id);
+    assert.equal(caret.offset, prefix.length);
+    assert.deepEqual(book.blocks.map(text), ['标题', prefix + '第一行', '第二行']);
+    if (prefix) verifyWord(book);
+    else assert.deepEqual(book.export(true), file.export(file.blocks, false));
+    book.undo();
+    assert.deepEqual(book.blocks.map(text), ['标题', prefix, '第一行', '第二行']);
+    const last = book.blocks.at(-1)!;
+    book.replaceRange(title, 0, last, last.text.length, '');
+    assert.deepEqual(book.blocks.map(text), ['', '']);
+    assert.equal(book.blocks[1].id, body.id);
+    verifyWord(book);
+  }
+});
+
 test('DOCX clearing, inserting and retyping blank lines keeps document structure', async () => {
   const file = await createDocument('Study', 'docx', 'One\nTwo\nThree');
   for (const value of ['', '\n', '\n\n', '   ']) {

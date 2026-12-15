@@ -42,7 +42,7 @@ Click or tap in **正文** to place the caret and start writing. Enter starts a 
 - **Review the reply.** Choose a conversation in the card and preview the request before sending. Use **先改一改** to refine the proposal in the focus editor or **采纳** to apply it.
 - **Try a draft.** Cloud projects autosave edits to the manuscript. For a separate draft, place the caret where you want to insert text and choose **打草稿**. Resume with **继续草稿** and insert it with **添加到正文**. For local work, download a private workspace before leaving.
 
-New manuscripts and drafts preserve blank lines and indentation. To replace a manuscript that contains only a title and plain prose, select all and paste the new title and body together. The first line replaces the title.
+New manuscripts and drafts preserve blank lines and indentation. To replace a manuscript that contains only a title and plain prose, select all and paste the new title and body together. The first line replaces the title. Cutting or deleting the entire selection or typing a new title leaves a blank body line. Press Enter at the end of the title to start writing there. If you undo the line where you started a draft, check the new insertion point when you reopen the draft.
 
 ## Edit on the Word page
 
@@ -69,7 +69,7 @@ Choose **新建论文** and enter a title for a new DOCX or LaTeX document. You 
 
 Accounts and cloud storage are optional. See the [self-hosting guide in Chinese](docs/projects.md). Set `PAPERALONG_DATA_DIR` to a private writable directory outside the application and set `PAPERALONG_INVITE` to a long random invitation code. Restart the production server. Register via **注册账号** and clear the invitation variable to disable registration. Accounts have 256 MiB each by default. Set `PAPERALONG_QUOTA_MB` to configure a different limit. Account mode requires login for model requests.
 
-Use **保存到云端** to add an existing local file. The server stores the original manuscript, edits, drafts, conversations, notes, references as extracted text, and reading position. Administrators can read this data. Sign in with the same account on both devices. Wait for **已同步** before leaving. New tabs start at the project list. On reload the app uses the current tab’s project ID, when available, to reopen the manuscript after checking account access. Conflicts can be saved as separate copies. Use **历史版本** for manual checkpoints and restore. The server retains up to 20 previous versions. There is no live coediting or automatic merge.
+Use **保存到云端** to add an existing local file. The server stores the original manuscript, edits, drafts, conversations, notes, references as extracted text, and reading position. Administrators can read this data. Sign in with the same account on both devices. Wait for **已同步** before leaving. If only the reading position or selection changed on the other device, the editor verifies the saved content and continues syncing. New tabs start at the project list. On reload the app uses the current tab’s project ID, when available, to reopen the manuscript after checking account access. Conflicts can be saved as separate copies. Use **历史版本** for manual checkpoints and restore. The server retains up to 20 previous versions. There is no live coediting or automatic merge.
 
 ![Project index with draft and pending suggestion counts](docs/home.png)
 

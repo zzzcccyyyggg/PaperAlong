@@ -145,6 +145,37 @@ export async function checkPaste({ load, button, download, requests }) {
   await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '论文正文');
   const before = [title, '第一行', '第二行', '  结论', '', '尾行', ''];
   assert.deepEqual(await lines.allTextContents(), before);
+  await lines
+    .first()
+    .evaluate((el) => getSelection().collapse(el.firstChild.firstChild, el.textContent.length));
+  await p.keyboard.press('Enter');
+  assert.deepEqual(await lines.allTextContents(), [title, '', ...before.slice(1)]);
+  await p.keyboard.press('Delete');
+  assert.deepEqual(await lines.allTextContents(), before);
+  await p.keyboard.press('Control+z');
+  await lines.nth(2).evaluate((el) => getSelection().collapse(el.firstChild.firstChild, 0));
+  await p.keyboard.press('Backspace');
+  assert.deepEqual(await lines.allTextContents(), before);
+  // The original body mark exists even when the file was created with
+  // text. Cut-all must be reversible and paste-back must not add a line.
+  await p.keyboard.press('Control+a');
+  await p.keyboard.press('Control+x');
+  assert.equal(await p.evaluate(() => navigator.clipboard.readText()), before.join('\n'));
+  assert.deepEqual(await lines.allTextContents(), ['', '']);
+  await p.keyboard.press('Control+v');
+  assert.deepEqual(await lines.allTextContents(), before);
+  await p.keyboard.press('Control+z');
+  assert.deepEqual(await lines.allTextContents(), ['', '']);
+  await p.keyboard.press('Control+z');
+  assert.deepEqual(await lines.allTextContents(), before);
+  await p.keyboard.press('Control+a');
+  await p.keyboard.insertText('新题');
+  await p.keyboard.press('Enter');
+  await p.keyboard.insertText('正文');
+  assert.deepEqual(await lines.allTextContents(), ['新题', '正文']);
+  await p.keyboard.press('Control+z');
+  await p.keyboard.press('Control+z');
+  assert.deepEqual(await lines.allTextContents(), before);
   // A real IME replaces a selection spanning two rows. Chromium can remove
   // the React wrapper during preview, then clone rows for the final breaks.
   const cdp = await p.context().newCDPSession(p);
@@ -220,8 +251,59 @@ export async function checkPaste({ load, button, download, requests }) {
   await p.getByText(/单元格中一次只能粘贴一行/).waitFor();
   await p.keyboard.press('Control+a');
   await paste(body, { 'text/plain': '不能覆盖表格\n丢失数据' });
+  await p.keyboard.press('Control+a');
+  await p.keyboard.press('Delete');
   assert.deepEqual(await cells.allTextContents(), ['测量值', '', '', '', '', '']);
   assert.equal(await body.locator('h1').textContent(), '改后标题');
+
+  // A pending draft inside a newly added line survives undoing that line.
+  // Redo restores the original caret. A save while detached must not use
+  // the old caret offset in a shorter neighboring line.
+  await button(p, '新建论文').click();
+  await p.getByLabel('论文标题').fill(title);
+  await p.getByLabel('正文（可选）').fill('短句');
+  await button(p, '开始写作').click();
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '论文正文');
+  await selectLine(lines.nth(1));
+  await button(p, '打草稿').click();
+  const pending = p.getByLabel('草稿内容');
+  await pending.fill('新添加的较长内容');
+  await button(p, '添加到正文').click();
+  await lines.nth(2).evaluate((el) => getSelection().collapse(el.firstChild.firstChild, 5));
+  await button(p, '打草稿').click();
+  await pending.fill('未完成的说明');
+  await button(p, '收起').click();
+  await button(p, '撤销').click();
+  assert.deepEqual(await lines.allTextContents(), [title, '短句']);
+  await button(p, '重做').click();
+  await button(p, '继续草稿').click();
+  assert.match(await p.locator('.writer-previous').textContent(), /新添加的较│长内容/);
+  await button(p, '收起').click();
+  await button(p, '撤销').click();
+  const detached = await download(p, '保存私人工作稿');
+
+  // Joining added text into the original first line retains its native id.
+  // A draft in the prefix must not also move with the suffix.
+  await button(p, '新建论文').click();
+  await p.getByLabel('论文标题').fill(title);
+  await p.getByLabel('正文（可选）').fill('原始正文');
+  await button(p, '开始写作').click();
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '论文正文');
+  await lines
+    .first()
+    .evaluate((el) => getSelection().collapse(el.firstChild.firstChild, el.textContent.length));
+  await p.keyboard.press('Enter');
+  await p.keyboard.insertText('前置材料');
+  await lines.nth(1).evaluate((el) => getSelection().collapse(el.firstChild.firstChild, 1));
+  await button(p, '打草稿').click();
+  await pending.fill('附注');
+  await button(p, '收起').click();
+  await body.focus();
+  await lines.nth(2).evaluate((el) => getSelection().collapse(el.firstChild.firstChild, 0));
+  await p.keyboard.press('Backspace');
+  await button(p, '继续草稿').click();
+  await button(p, '添加到正文').click();
+  assert.deepEqual(await lines.allTextContents(), [title, '前附注置材料原始正文']);
   await p.close();
 
   const phone = await load(true);
@@ -250,6 +332,20 @@ export async function checkPaste({ load, button, download, requests }) {
   await button(phone, '添加到正文').tap();
   assert.equal(await originalLine.textContent(), old.slice(0, 1) + '甲  乙');
   assert.equal(await phone.locator('.manuscript .line').nth(4).textContent(), '丙丁' + old.slice(1));
+  await phone.locator('#open-file').setInputFiles({
+    name: '位置变化.paperalong',
+    mimeType: 'application/octet-stream',
+    buffer: detached,
+  });
+  await button(phone, '继续草稿').tap();
+  assert.equal(await draft.inputValue(), '未完成的说明');
+  assert.match(await phone.locator('.writer-previous').textContent(), /原插入位置已变化.*短句│/);
+  await button(phone, '添加到正文').tap();
+  assert.deepEqual(await phone.locator('.manuscript .line').allTextContents(), [
+    title,
+    '短句',
+    '未完成的说明',
+  ]);
   await phone.close();
   assert.equal(requests.length, count);
   console.log('✓ Word paste, line breaks, HTML text, empty caret, selection editor and DOCX round trip');

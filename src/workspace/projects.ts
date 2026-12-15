@@ -1,3 +1,4 @@
+import { unzipSync } from 'fflate';
 import { checkSession } from './identity.ts';
 import { openSession, saveSession, type Session } from './session.ts';
 import type { Target } from '../document/model.ts';
@@ -164,12 +165,38 @@ function source(bytes: Uint8Array) {
     pos = start + length;
   }
 }
-export function compact(previous: Uint8Array, next: Uint8Array): { body: Uint8Array; copy?: string } {
+function sharedSource(previous: Uint8Array, next: Uint8Array, minimum: number) {
   const a = source(previous),
     b = source(next);
-  if (!a || !b || a.length !== b.length || b.length < 4096) return { body: next };
-  for (let i = 0; i < a.length; i++)
-    if (previous[a.start + i] !== next[b.start + i]) return { body: next };
+  if (!a || !b || a.length !== b.length || b.length < minimum) return;
+  for (let i = 0; i < a.length; i++) if (previous[a.start + i] !== next[b.start + i]) return;
+  return { a, b };
+}
+
+// Compare two validated workspaces. ZIP timestamps can differ and selecting
+// several lines can by itself require a v4 anchor. Every other manifest
+// field (including the entire chat and drafts) and the source must match.
+export function sameWorkspaceContent(previous: Uint8Array, next: Uint8Array) {
+  if (!sharedSource(previous, next, 1)) return false;
+  function content(bytes: Uint8Array) {
+    const files = unzipSync(bytes, {
+      filter: (f) => f.name === 'workspace.json' && f.compression === 0,
+    });
+    const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files['workspace.json']));
+    if (![2, 3, 4].includes(data.version)) return;
+    delete data.version;
+    delete data.place;
+    delete data.selection;
+    return JSON.stringify(data);
+  }
+  const saved = content(previous);
+  return saved !== undefined && saved === content(next);
+}
+
+export function compact(previous: Uint8Array, next: Uint8Array): { body: Uint8Array; copy?: string } {
+  const shared = sharedSource(previous, next, 4096);
+  if (!shared) return { body: next };
+  const { a, b } = shared;
   const body = new Uint8Array(next.length - b.length);
   body.set(next.subarray(0, b.start));
   body.set(next.subarray(b.start + b.length), b.start);
@@ -179,14 +206,14 @@ export async function updateProject(
   binding: Binding,
   bytes: Uint8Array,
   checkpoint: boolean,
-  session?: Session,
+  summary?: ProjectSummary,
 ): Promise<Result> {
   const { project, owner } = binding;
   const { body, copy } = compact(binding.bytes, bytes);
   return (
     await request(url(project), owner, 'PUT', body, {
       'X-Project-Revision': String(project.revision),
-      ...(session ? { 'X-Project-Summary': JSON.stringify(projectSummary(session)) } : {}),
+      ...(summary ? { 'X-Project-Summary': JSON.stringify(summary) } : {}),
       ...(checkpoint ? { 'X-Checkpoint': '1' } : {}),
       ...(copy ? { 'X-Copy-Source': copy } : {}),
     })

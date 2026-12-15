@@ -102,6 +102,8 @@ export const tokenPattern = /⟦(\d+)⟧/gu;
 export const gapSeparator = /⟦\d+⟧/gu;
 export const MAX_FILE = 20 * 1024 * 1024;
 export const MAX_SELECTION = 6000;
+const maxLine = MAX_SELECTION * 2;
+const lineTooLong = '单行最多可输入 ' + maxLine + ' 字，请分成多行。';
 
 export function openable(name: string, size: number) {
   if (!/\.(docx|tex)$/i.test(name))
@@ -131,14 +133,27 @@ export function displayText(target: Target, text = target.original) {
 // A replacement may introduce line breaks even when the original selection
 // contained none. Each resulting block is validated separately on commit.
 export function checkCandidate(target: Target, candidate: string) {
+  candidate = candidate.replace(/\r\n/gu, '\n');
   if (candidate.length > MAX_SELECTION * 2) return '建议过长，请缩小选择范围。';
+  // The unselected ends also have to fit in the saved line. A passage
+  // carries a synthetic quote, so measure against its real endpoints.
+  const p = target.passage;
+  const left = p?.start ?? targetFor(target.block, 0, target.start).original.length;
+  const right = p
+    ? p.last.text.length - p.end
+    : targetFor(target.block).original.length - left - target.original.length;
   if (candidate.includes('\n')) {
     const { block, start } = target;
     if (block.readonly) return block.readonly;
     if (block.cell || block.noInsert || block.guards.some((guard) => guard.end > start))
       return '此处换行会影响表格或受保护内容，请保留原有结构。';
-    candidate = candidate.replace(/\r?\n/gu, ' ');
-  }
+    if (
+      left + candidate.indexOf('\n') > maxLine ||
+      right + candidate.length - candidate.lastIndexOf('\n') - 1 > maxLine
+    )
+      return lineTooLong;
+    candidate = candidate.replace(/\n/gu, ' ');
+  } else if (left + candidate.length + right > maxLine) return lineTooLong;
   return checkBlockText(target, candidate);
 }
 
@@ -147,11 +162,11 @@ export function checkBlockText(
   target: Target,
   candidate: string,
   allowBlank = false,
+  limit = maxLine,
 ): string | undefined {
   if (target.block.readonly) return target.block.readonly;
   if (!allowBlank && !candidate.trim()) return '请保留正文内容。';
-  if (candidate.length > MAX_SELECTION * 2)
-    return '单行最多可输入 ' + MAX_SELECTION * 2 + ' 字，请分成多行。';
+  if (candidate.length > limit) return lineTooLong;
   if (/[\ud800-\udfff\ufffe\uffff]/u.test(candidate)) return '文字中包含无法保存的字符。';
   if (/[\u0000-\u001f\u007f\ufffc\u2028\u2029]/u.test(candidate)) return '这里不能插入换行或制表符。';
   if (target.block.latex && /[\\{}$%&_^#~]/u.test(candidate))
@@ -251,9 +266,9 @@ export function paragraphs(text: string) {
   return text.split(/\r\n|[\r\n\u2028\u2029]/u).map((line) => makeParagraph('', line));
 }
 
-function makeParagraph(id: string, text: string): Block {
+function makeParagraph(id: string, text: string, limit = maxLine): Block {
   const block: Block = { id, text, guards: [], kind: 'prose' };
-  const problem = checkBlockText(targetFor(block), text, true);
+  const problem = checkBlockText(targetFor(block), text, true, limit);
   if (problem) throw Error(problem);
   return block;
 }
@@ -298,6 +313,7 @@ function reflow(from: Block[], to: Block[], start: number, end: number, caret: n
   const after = targetFor(to[0]);
   for (const [i, block] of from.entries()) {
     if (i === 0 && block === to[0]) continue;
+    if (i === from.length - 1 && block === to.at(-1) && !end && !caret) continue;
     const kept: Kept[] = [];
     if (i === 0) kept.push({ block: to[0], start: 0, end: start, shift: 0 });
     if (i === from.length - 1)
@@ -618,8 +634,8 @@ export class Manuscript {
     }
     first = this.initial.get(first) ?? first;
     last = this.initial.get(last) ?? last;
-    const index = this.indices.get(first.id),
-      to = this.indices.get(last.id);
+    const index = this.indices.get(first.id);
+    let to = this.indices.get(last.id);
     if (
       index === undefined ||
       to === undefined ||
@@ -634,23 +650,76 @@ export class Manuscript {
     if (first.readonly) throw Error(first.readonly);
     if (text.length > 32000) throw Error('一次最多可添加 32000 字。');
     const lines = text.split(/\r\n|[\r\n\u2028\u2029]/u);
+    // A recovered insertion can exceed two normal lines. Permit a plain
+    // split to shorten both halves, even if one needs another split.
+    const limit =
+      first.text.length > maxLine &&
+      first === last &&
+      !this.original(first) &&
+      start === end &&
+      lines.length === 2 &&
+      !lines[0] &&
+      !lines[1]
+        ? first.text.length - 1
+        : maxLine;
     const structural = index !== to || lines.length > 1;
     if (structural && !this.canInsertAfter(first)) throw Error('表格或受保护内容中不能添加或删除换行。');
-    // Select-all paste may replace a title AND the prose without merging
-    // the title with the body. Retain original paragraph marks in place.
+    // Keep the title mark separate from the first body mark. A cut, Delete
+    // or single-line replacement leaves a writable empty body, just like
+    // creating a title-only document. Reuse it on Enter or paste-back.
+    const body = this.blocks[1];
+    const fillBlank =
+      first.kind === 'title' &&
+      to === 0 &&
+      end === first.text.length &&
+      lines.length > 1 &&
+      this.blocks.length === 2 &&
+      body.kind === 'prose' &&
+      !body.text &&
+      !body.guards.length &&
+      this.canInsertAfter(body);
+    if (fillBlank) {
+      if (start === end && lines.length === 2 && !lines[0] && !lines[1]) {
+        this.lastEdit = undefined;
+        return { block: body, offset: 0 };
+      }
+      last = body;
+      to = 1;
+      end = 0;
+    }
     const wholePaper =
       first.kind === 'title' &&
       index === 0 &&
       to > 0 &&
       to === this.blocks.length - 1 &&
-      start === 0 &&
-      end === last.text.length &&
-      lines.length > 1;
+      (start === 0 || fillBlank) &&
+      end === last.text.length;
+    const titleOnly = wholePaper && lines.length === 1;
+    if (titleOnly) lines.push('');
+    // Enter after a populated title inserts prose *before* the original
+    // first body mark. Keep that mark when reducing the paper to fewer
+    // lines, even if it is no longer the second visible line.
+    const retained = wholePaper ? this.blocks.slice(1, lines.length) : [];
+    if (wholePaper && !this.original(body)) {
+      const original = this.blocks.find((block, i) => i > 0 && this.original(block));
+      if (original && !retained.includes(original)) retained[retained.length - 1] = original;
+    }
+    const retainedMarks = wholePaper ? new Set(retained) : undefined;
+    // At a fixed boundary, join added lines into the native paragraph.
+    // Deleting its paragraph mark would also delete the original boundary.
+    const keepLast =
+      index < to &&
+      lines.length === 1 &&
+      last.noMergeBefore &&
+      last.kind === 'prose' &&
+      this.canInsertAfter(last) &&
+      !last.guards.length &&
+      this.blocks.slice(index, to).every((b) => !this.original(b) && removable(b));
     for (let i = index + 1; i <= to; i++) {
       const block = this.blocks[i];
+      if (keepLast && block === last) continue;
       if (
-        wholePaper &&
-        i < lines.length &&
+        retainedMarks?.has(block) &&
         block.kind === 'prose' &&
         this.canInsertAfter(block) &&
         !block.guards.length
@@ -668,7 +737,7 @@ export class Manuscript {
     const style = insertionStyle(first, start, first !== last || start !== end, font);
     const suffix = { format: last.format, end };
     const headFormat = spliceFormat(
-      first.format,
+      keepLast ? { ...paragraphOf(last.format), runs: first.format?.runs } : first.format,
       start,
       lines[0].length,
       style,
@@ -676,12 +745,24 @@ export class Manuscript {
     );
     const finalLength = lines.at(-1)!.length;
     if (structural) lines[lines.length - 1] += last.text.slice(end);
-    const original = this.original(first);
-    const changed = applyCandidate(first, cut, lines[0], original, true, { format: headFormat });
+    const anchor = keepLast ? last : first;
+    const original = this.original(anchor);
+    const changed = keepLast
+      ? applyCandidate(
+          last,
+          targetFor(last, 0, end),
+          first.text.slice(0, start) + text,
+          original,
+          true,
+          { format: headFormat },
+        )
+      : applyCandidate(first, cut, lines[0], original, true, { format: headFormat });
     const head =
-      changed.text === first.text && (!structural || start === first.text.length) ? first : changed;
-    if (head !== first) {
-      const issue = checkBlockText(targetFor(original ?? first), targetFor(head).original, true);
+      changed.text === anchor.text && (!structural || (keepLast ? !end : start === first.text.length))
+        ? anchor
+        : changed;
+    if (head !== anchor) {
+      const issue = checkBlockText(targetFor(original ?? anchor), targetFor(head).original, true, limit);
       if (issue) throw Error(issue);
     }
     if (!structural) {
@@ -696,14 +777,14 @@ export class Manuscript {
         });
       return { block: head, offset };
     }
-    const tail = lines.slice(1).map((line) => makeParagraph('', line));
+    const tail = lines.slice(1).map((line) => makeParagraph('', line, limit));
     const source = wholePaper ? last : first;
     const bodyStyle = wholePaper ? insertionStyle(last, last.text.length, false) : style;
     const added = [
       head,
       ...tail.map((line, i) => {
-        if (wholePaper && i < to) {
-          const existing = this.blocks[i + 1];
+        if (retained[i]) {
+          const existing = retained[i];
           return existing.text === line.text
             ? existing
             : applyCandidate(existing, targetFor(existing), line.text, this.original(existing), true);
@@ -722,7 +803,7 @@ export class Manuscript {
         return line;
       }),
     ];
-    const block = added.at(-1)!;
+    const block = titleOnly ? head : added.at(-1)!;
     const offset = block.text.length - (last.text.length - end);
     this.push({
       index,
@@ -752,7 +833,10 @@ export class Manuscript {
         if (!this.canInsertAfter(block) || typeof items[i].text !== 'string')
           throw Error('无法恢复新增内容。');
         const { text, cell } = items[i++];
-        const addition = makeParagraph('', text);
+        // Older clients could save a partial rewrite without counting the
+        // surrounding prose. Recover that text intact up to the paste limit,
+        // while still rejecting structural characters and invalid markers.
+        const addition = makeParagraph('', text, 32000);
         if (cell !== undefined) {
           this.requireWord();
           addition.cell = checkedCell(cell);
@@ -778,6 +862,12 @@ export class Manuscript {
       this.lastEdit = undefined;
       return before;
     }
+    const problem = checkBlockText(
+      targetFor(this.original(before) ?? before),
+      targetFor(after).original,
+      true,
+    );
+    if (problem) throw Error(problem);
     return this.push({
       index,
       before: target,
@@ -844,14 +934,19 @@ export class Manuscript {
     } else if (structural) {
       const added = (reverse ? change.removed : change.added) ?? [];
       const removed = (reverse ? change.added : change.removed) ?? [];
-      if (change.cutEnd !== undefined)
+      if (change.cutEnd !== undefined) {
+        // A whole-document cut leaves the caret on the title, while the
+        // replaced range ends on the following empty body line.
+        const tail = change.added!.at(-1)!;
+        const replacementEnd = change.after.block === tail ? change.after.end : tail.text.length;
         passages = reflow(
           removed,
           added,
           change.before.start,
-          reverse ? change.after.end : change.cutEnd,
-          reverse ? change.cutEnd : change.after.end,
+          reverse ? replacementEnd : change.cutEnd,
+          reverse ? change.cutEnd : replacementEnd,
         );
+      }
       this.blocks.splice(index, removed.length, ...added);
       for (const b of removed) this.detached.set(b.id, after.block.id);
       for (const b of added) this.detached.delete(b.id);

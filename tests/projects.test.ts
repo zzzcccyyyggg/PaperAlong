@@ -248,7 +248,7 @@ test('summary headers describe the saved manuscript and count only live work', a
   const { binding } = await createProject('test', '示例项目', s);
   s.composition = undefined;
   drafts!.remove(target);
-  await updateProject(binding, saveSession(s), true, s);
+  await updateProject(binding, saveSession(s), true, projectSummary(s));
   assert.deepEqual(sent, [summary, { ...summary, drafts: 0 }]);
 });
 

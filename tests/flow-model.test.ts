@@ -145,6 +145,85 @@ test('typing beside a field succeeds, attempts to move protected objects or hidd
   assert.equal(book.undo(), left);
 });
 
+test('partial rewrites check the unselected ends before changing history or saving an invalid line', async () => {
+  const session = await open('甲乙丙丁');
+  const { book } = session;
+  book.insertAfter(book.blocks[0], '甲乙丙丁');
+  book.beginSession();
+  for (const block of book.blocks) {
+    const target = targetFor(block, 1, 3);
+    const text = '长'.repeat(11999);
+    assert.match(checkCandidate(target, text)!, /单行/);
+    assert.throws(() => replaceSelection(book, target, text), /单行/);
+    assert.throws(() => book.apply(target, text), /单行/);
+    assert.equal(checkCandidate(target, text.slice(1)), undefined);
+    assert.equal(checkCandidate(target, '短\n' + text.slice(2)), undefined);
+  }
+  assert.equal(book.dirty, false);
+  assert.equal(book.canUndo, false);
+  assert.deepEqual(
+    (await openSession('draft.paperalong', saveSession(session))).book.blocks.map(content),
+    ['甲乙丙丁', '甲乙丙丁'],
+  );
+  for (const block of book.blocks) {
+    const result = replaceSelection(book, targetFor(block, 1, 3), '长'.repeat(11998));
+    assert.equal(result.text.length, 12000);
+  }
+  const saved = await openSession('exact.paperalong', saveSession(session));
+  assert.deepEqual(saved.book.blocks.map(content), book.blocks.map(content));
+});
+
+test('multiline suggestions count the first and last unselected characters and normalize CRLF', async () => {
+  const { book } = await open('保留前三字\n保留后三字');
+  const [first, last] = book.blocks;
+  const target = quotePassage({ first, last, start: 3, end: 2, blocks: [first, last] });
+  const exact = '长'.repeat(11997);
+  for (const text of [exact + '多\n', '\n' + exact + '多']) {
+    assert.match(checkCandidate(target, text)!, /单行/);
+    assert.throws(() => replaceSelection(book, target, text), /单行/);
+  }
+  for (const text of [exact + '\r\n末', '首\r\n' + exact]) {
+    assert.equal(checkCandidate(target, text), undefined);
+    replaceSelection(book, target, text);
+    assert.equal(Math.max(...book.blocks.map((b) => b.text.length)), 12000);
+    book.undo();
+    assert.deepEqual(book.blocks, [first, last]);
+  }
+});
+
+test('older long inserted lines reopen intact and can be split without bypassing character checks', async () => {
+  const session = await open('原文');
+  session.book.insertAfter(session.book.blocks[0], '补充');
+  const files = unzipSync(saveSession(session));
+  const meta = JSON.parse(strFromU8(files['workspace.json']));
+  const recover = (text: string) => {
+    meta.insertions[0].text = text;
+    return openSession(
+      'old.paperalong',
+      zipSync({ ...files, 'workspace.json': strToU8(JSON.stringify(meta)) }, { level: 0 }),
+    );
+  };
+  const long = '前' + '长'.repeat(12000) + '后';
+  const draft = await recover(long);
+  const line = draft.book.blocks[1];
+  assert.equal(line.text, long);
+  draft.book.replaceRange(line, 6000, line, 6000, '\n');
+  const reopened = await openSession('repaired.paperalong', saveSession(draft));
+  assert.equal(reopened.book.blocks.slice(1).map(content).join(''), long);
+  const huge = '长'.repeat(32000);
+  const large = await recover(huge);
+  const item = large.book.blocks[1];
+  assert.throws(() => large.book.replaceRange(item, 11111, item, 11111, '加字\n'), /单行/);
+  large.book.replaceRange(item, 16000, item, 16000, '\n');
+  const partial = await openSession('partial.paperalong', saveSession(large));
+  for (const b of partial.book.blocks.slice(1)) partial.book.replaceRange(b, 8000, b, 8000, '\n');
+  const fixed = await openSession('fixed.paperalong', saveSession(partial));
+  assert.deepEqual(fixed.book.blocks.slice(1).map(content), Array(4).fill('长'.repeat(8000)));
+  for (const invalid of [long + '\n', long + '⟦1⟧', '长'.repeat(32001)]) {
+    await assert.rejects(recover(invalid), /工作稿/);
+  }
+});
+
 test('workspace removals validate source text, original indices and structure before replay', async () => {
   const session = await open('第一\n第二\n第三\n$x$');
   const { book } = session;

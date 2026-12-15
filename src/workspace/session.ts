@@ -26,7 +26,7 @@ export type Session = {
   notes: Note[];
   discussions: Discussions;
   drafts?: WritingDrafts;
-  composition?: { index: number; value: string; offset?: number };
+  composition?: { index: number; value: string; offset?: number; relocated?: true };
   selection?: Target;
   place?: Place;
 };
@@ -77,12 +77,13 @@ const isText = (v: unknown, max: number) => typeof v === 'string' && v.length <=
 const isMode = (m: string) => m === 'discuss' || m === 'revise';
 const isIndex = (i: number, blocks: Block[]) => Number.isSafeInteger(i) && i >= 0 && i < blocks.length;
 function validateComposition(
-  { index, value, offset }: NonNullable<Session['composition']>,
+  { index, value, offset, relocated }: NonNullable<Session['composition']>,
   book: Manuscript,
 ) {
   requireValid(
     isIndex(index, book.blocks) &&
       book.canInsertAfter(book.blocks[index]) &&
+      (relocated === undefined || (relocated === true && offset === undefined)) &&
       isText(value, 32000) &&
       value.length,
   );

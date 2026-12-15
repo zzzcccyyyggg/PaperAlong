@@ -433,6 +433,7 @@ function Workspace({
           id: book.blocks[session.composition.index].id,
           value: session.composition.value,
           offset: session.composition.offset,
+          relocated: session.composition.relocated,
         }
       : undefined,
   );
@@ -481,15 +482,35 @@ function Workspace({
   useLayoutEffect(() => {
     discussions.accountName = initial?.owner ?? profile.user?.username;
   }, [discussions, profile.user, initial]);
+  function pendingText(): Session['composition'] {
+    if (!composition?.value) return;
+    // Undo can detach an entire insertion, without a replacement range.
+    // Keep its real anchor in memory for redo, but never reuse an offset
+    // from the removed line in a different one, even if it happens to fit.
+    const at = book.get(composition.id);
+    let index = book.blocks.indexOf(at);
+    if (!book.canInsertAfter(at)) {
+      const before = book.blocks.findLastIndex((b, i) => i < index && book.canInsertAfter(b));
+      index = before < 0 ? book.blocks.findIndex((b) => book.canInsertAfter(b)) : before;
+    }
+    const relocated = composition.relocated || book.blocks[index]?.id !== composition.id;
+    return {
+      index,
+      value: composition.value,
+      offset: relocated ? undefined : composition.offset,
+      relocated: relocated ? true : undefined,
+    };
+  }
   function liveSession(): Session {
-    const append = composition?.value
-      ? {
-          index: book.blocks.indexOf(book.get(composition.id)),
-          value: composition.value,
-          offset: composition.offset,
-        }
-      : undefined;
-    return { book, notes, selection, discussions, drafts, place: place.current, composition: append };
+    return {
+      book,
+      notes,
+      selection,
+      discussions,
+      drafts,
+      place: place.current,
+      composition: pendingText(),
+    };
   }
   function capture(): Session {
     remember();
@@ -509,12 +530,12 @@ function Workspace({
     const last = previous.current;
     if (
       last.version !== version ||
-      last.selection !== selection ||
       last.notes !== notes ||
       last.drafts !== drafts.revision ||
       last.composition !== composition
     )
       queue.change();
+    else if (last.selection !== selection) queue.navigate();
     previous.current = { version, selection, notes, drafts: drafts.revision, composition };
   }, [version, selection, notes, drafts.revision, composition, queue]);
   useLayoutEffect(() => queue && discussions.subscribe(queue.change), [discussions, queue]);
@@ -527,7 +548,7 @@ function Workspace({
     };
     const reading = () => {
       if (moved) {
-        queue.change();
+        queue.navigate();
         moved = false;
       }
     };
@@ -831,18 +852,23 @@ function Workspace({
       return;
     }
     setHandoff(undefined);
-    for (const change of edit.passages ?? (edit.structural ? [] : [edit])) {
+    const changes = edit.passages ?? (edit.structural ? [] : [edit]);
+    // All ranges describe the same pre-edit document. A join may reuse
+    // the other endpoint's id, so translate this anchor exactly once.
+    if (composition?.offset != null)
+      setComposition((previous) => {
+        if (previous?.offset == null) return previous;
+        const change = changes.find((c) => c.before.block.id === previous.id);
+        if (!change) return previous;
+        const pos = targetFor(change.before.block, previous.offset, previous.offset);
+        const next = translate(pos, change);
+        return next === pos
+          ? { ...previous, id: change.after.block.id, offset: undefined, relocated: true }
+          : { ...previous, id: next.block.id, offset: next.end };
+      });
+    for (const change of changes) {
       discussions.changed(change, accepted && !edit.structural);
       drafts.changed(change);
-      if (composition?.offset != null)
-        setComposition((previous) => {
-          if (previous?.offset == null || previous.id !== change.before.block.id) return previous;
-          const pos = targetFor(change.before.block, previous.offset, previous.offset);
-          const next = translate(pos, change);
-          return next.block === pos.block
-            ? { ...previous, id: change.after.block.id, offset: undefined }
-            : { ...previous, id: next.block.id, offset: next.end };
-        });
       setNotes((list) => {
         const next = list.map((n) => {
           const moved = translate(n.target, change);
@@ -879,16 +905,17 @@ function Workspace({
       return { block: pick.first, offset: pick.start };
   }
   function startInsertion() {
-    const caret = composition ? undefined : (pointerCaret.current ?? caretPosition());
+    const pending = pendingText();
+    const caret = pending ? undefined : (pointerCaret.current ?? caretPosition());
     pointerCaret.current = undefined;
-    const block = composition
-      ? book.get(composition.id)
+    const block = pending
+      ? book.blocks[pending.index]
       : (caret?.block ?? selection?.passage?.last ?? current ?? lastWritable());
     if (!block || !book.canInsertAfter(block)) {
       setProblem('请将光标放在可编辑的正文中。');
       return;
     }
-    insertOffset.current = composition?.offset ?? caret?.offset;
+    insertOffset.current = pending?.offset ?? caret?.offset;
     setInsertAt(block.id);
     setModal('insert');
   }
@@ -897,7 +924,7 @@ function Workspace({
     const at = book.get(insertAt);
     const index = book.blocks.indexOf(at);
     const n = book.blocks.length;
-    const offset = composition.offset;
+    const offset = insertOffset.current;
     const caret =
       offset != null ? book.replaceRange(at, offset, at, offset, composition.value) : undefined;
     if (!caret) book.insertAfter(at, composition.value);
@@ -1591,9 +1618,19 @@ function Workspace({
         <AddText
           block={book.get(insertAt)}
           offset={insertOffset.current}
+          relocated={pendingText()?.relocated}
           value={composition?.value ?? ''}
           change={(value) =>
-            setComposition(value ? { id: insertAt, value, offset: insertOffset.current } : undefined)
+            setComposition(
+              value
+                ? {
+                    id: insertAt,
+                    value,
+                    offset: insertOffset.current,
+                    relocated: pendingText()?.relocated,
+                  }
+                : undefined,
+            )
           }
           close={() => setModal(null)}
           insert={insertText}

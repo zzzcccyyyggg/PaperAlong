@@ -127,6 +127,7 @@ export function NewPaper({
 export function AddText({
   block,
   offset,
+  relocated,
   value,
   change,
   close,
@@ -135,6 +136,7 @@ export function AddText({
 }: {
   block: Block;
   offset?: number;
+  relocated?: boolean;
   value: string;
   change: (value: string) => void;
   close: () => void;
@@ -176,8 +178,8 @@ export function AddText({
         <span className="writer-count">{Array.from(pad.value).length} 字</span>
       </div>
       <div className="writer-field">
-        <p className="writer-surround writer-previous">
-          <b>插入位置</b>
+        <p className={'writer-surround writer-previous' + (relocated ? ' writer-relocated' : '')}>
+          <b>{relocated ? '原插入位置已变化，请确认新位置' : '插入位置'}</b>
           {displayText(targetFor(block, 0, offset)).slice(-90)}
           <strong>│</strong>
           {offset != null && displayText(targetFor(block, offset)).slice(0, 40)}
